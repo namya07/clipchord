@@ -1,0 +1,23 @@
+name: Feature Request
+description: Propose a new transform, workflow improvement, or UI polish for ClipChord
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What developer workflow problem does this solve?
+      placeholder: I frequently copy SQL results and want to paste them as...
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the shortcut, UI behavior, or transform rules you envision.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or simpler approaches?
