@@ -58,7 +58,10 @@ export function createPlayground(handlers: PlaygroundHandlers): PlaygroundContro
 
         <div class="pg-editor-wrap" id="pg-editor-wrap">
           <div class="pg-editor-head">
-            <span>target-editor.ts &mdash; live paste sandbox</span>
+            <span class="pg-editor-title">
+              <span class="pg-window-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              target-editor.ts &mdash; live paste sandbox
+            </span>
             <span class="pg-editor-meta">
               <span id="pg-meta-badge">Waiting for paste&hellip;</span>
               <button type="button" class="mini-action" id="pg-clear-editor">Clear</button>

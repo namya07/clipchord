@@ -72,7 +72,7 @@ fn position_window_top_center(app: &AppHandle) {
         let mon_size = m.size();
         let win_size = window
             .outer_size()
-            .unwrap_or(tauri::PhysicalSize::new(620, 540));
+            .unwrap_or(tauri::PhysicalSize::new(640, 556));
         let top_offset = (10.0 * m.scale_factor()).round() as i32;
         let x = mon_pos.x + ((mon_size.width as i32 - win_size.width as i32) / 2);
         let y = mon_pos.y + top_offset;

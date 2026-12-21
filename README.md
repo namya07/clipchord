@@ -14,7 +14,7 @@
 
 <br />
 
-<img src="docs/assets/switchboard-dark.png" alt="ClipChord Dynamic Island — Matte Obsidian Switchboard" width="760" />
+<img src="docs/assets/switchboard-dark.png" alt="ClipChord Dynamic Island — Studio Carbon Switchboard" width="760" />
 
 </div>
 
@@ -30,9 +30,9 @@
       <sub><strong>Compact Dynamic Island Pill</strong> — Live 3&times;3 LED dot matrix, secret burn timer &amp; Zipper count</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/assets/switchboard-light.png" alt="Ceramic Daylight Theme" width="100%" />
+      <img src="docs/assets/switchboard-light.png" alt="Rams Ceramic Theme" width="100%" />
       <br />
-      <sub><strong>Ceramic Daylight Theme</strong> — Tactile hardware switchboard with live secret shield &amp; burn fuse</sub>
+      <sub><strong>Rams Ceramic Theme</strong> — Tactile hardware switchboard with live secret shield &amp; burn fuse</sub>
     </td>
   </tr>
 </table>
@@ -46,7 +46,7 @@ Most clipboard managers dump an endless chronological history you have to scroll
 1. **Dynamic Island + 3×3 Spatial Keycap Deck (`1`–`9`)**
    - **Compact Pill:** Floats quietly at the top-center of your screen with a live 3×3 LED dot matrix mirroring occupied, locked, and secret slots, plus your Zipper queue counter and ticking secret countdown.
    - **Activity Pulse:** Blooms into a brief toast pill confirming paste, stash, Zipper pop, or secret burn before retracting smoothly.
-   - **Expanded Switchboard:** Sculpted **Matte Obsidian** and **Ceramic Daylight** keycaps built for spatial muscle memory, lock toggles, and instant hover/focus previews.
+   - **Expanded Switchboard:** Sculpted **Studio Carbon** and **Rams Ceramic** keycaps built for spatial muscle memory, lock toggles, and instant hover/focus previews.
 2. **Zipper Queue (FIFO Paste Tape)**
    - Queue multi-field values (`client_id`, `client_secret`, `redirect_uri`) with `Shift+Q` and pop-paste them sequentially with `Q` — or headlessly anywhere via **`Ctrl+Alt+Q`**.
 3. **5-Mode Hardware Transform Dial (`Tab`)**

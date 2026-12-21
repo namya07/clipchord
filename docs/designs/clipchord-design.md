@@ -8,10 +8,10 @@
 
 ### Core Goals
 1. **Dynamic Island Simplicity & Uniqueness**:
-   - **Compact Pill (`312 × 44px`, `326px` hover)**: Live miniature 3×3 LED dot matrix mirroring occupied/secret slots, Zipper queue counter, and ticking Secret Shield countdown.
-   - **Activity Toast (`404 × 54px`)**: Smooth spring pulse confirming paste, stash, Zipper pop, or secret burn before retracting.
-   - **Expanded Switchboard (`580 × 500px`)**: Full 3×3 sculpted keycap deck (`1`–`9`), atomic clipboard staging strip, Cassette Zipper Tape queue, 5-mode Transform Dial rocker, and live Inspector preview strip.
-   - **In-Island Settings (`580 × 500px`)**: Cross-faded settings view with hotkey conflict status badges, Secret TTL, Auto-Paste delay, and theme toggle.
+   - **Compact Pill (`304 × 42px`, `318px` hover)**: Live miniature 3×3 LED dot matrix mirroring occupied/secret slots, Zipper queue counter, and ticking Secret Shield countdown.
+   - **Activity Toast (`392 × 52px`)**: Smooth spring pulse confirming paste, stash, Zipper pop, or secret burn before retracting.
+   - **Expanded Switchboard (`604 × 516px`)**: Full 3×3 sculpted keycap deck (`1`–`9`), atomic clipboard staging strip, Cassette Zipper Tape queue, 5-mode Transform Dial rocker, and live Inspector preview strip.
+   - **In-Island Settings (`604 × 516px`)**: Cross-faded settings view with hotkey conflict status badges, Secret TTL, Auto-Paste delay, and theme toggle.
 2. **At Most 2 Collision-Safe Global Shortcuts**:
    - `Ctrl+Alt+V` (macOS: `Cmd+Option+V`) — Toggle Expanded Switchboard HUD.
    - `Ctrl+Alt+Q` (macOS: `Cmd+Option+Q`) — Headless Zipper Queue pop-paste (`RAW` mode only to avoid hidden transform surprises).
@@ -32,14 +32,14 @@
 
 ## 2. Aesthetics & Visual Tokens
 
-- **Matte Obsidian (Dark Default)**:
-  - Island Chassis: `#10100F` · Keycap Surface: `#1A1A18` · Recessed Well: `#0B0B0A`
-  - Bone Legend: `#F3EFE6` · Muted Label: `#8E8A80`
-  - Amber Active LED: `#E59532` · Vermilion Burn Fuse: `#E0533C` · Sage Transform/Queue: `#4E9F76`
-- **Ceramic Daylight (Light Toggle)**:
-  - Island Chassis: `#F2EFE9` · Keycap Surface: `#FAF8F4` · Recessed Well: `#E5E0D6`
-  - Deep Ink Legend: `#191917` · Muted Label: `#6A665E`
-  - Same tactile amber/vermilion/sage LED indicators tuned for daylight contrast.
+- **Studio Carbon (Dark Default)**:
+  - Island Chassis: `#101216` · Keycap Surface: `#1D2027` · Recessed Well: `#0A0B0E`
+  - Titanium Legend: `#F4F5F7` · Slate Secondary: `#A7ADB9` · Muted Label: `#69707E`
+  - Amber Signal LED: `#F59E0B` · Coral Vermilion Burn Fuse: `#FB7185` · Emerald Queue/Code: `#34D399`
+- **Rams Ceramic (Light Toggle)**:
+  - Island Chassis: `#F8F9FB` · Keycap Surface: `#FFFFFF` · Recessed Well: `#E9ECF1`
+  - Deep Ink Legend: `#111318` · Slate Secondary: `#4A5160` · Muted Label: `#767E8E`
+  - High-contrast daylight signals (`#D97706`, `#E11D48`, `#059669`) with zero colored border outlines.
 - **Typography**: `Space Grotesk` (UI headings/rocker) + `JetBrains Mono` (key legends, previews, timers).
 - **Motion**: Spring curve `cubic-bezier(0.22, 1.18, 0.36, 1)` for Dynamic Island morphs, staggered keycap reveal, physical keycap press depression, sliding Transform Dial thumb, animated burn fuse, and full `prefers-reduced-motion` support.
 

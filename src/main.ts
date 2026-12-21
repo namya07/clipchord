@@ -80,6 +80,7 @@ function setIslandState(next: IslandState, opts?: { resetDial?: boolean }): void
   islandState = next;
   islandEl.className = `island island--${next}`;
   islandEl.dataset.state = next;
+  document.body.classList.toggle("is-island-open", next === "expanded" || next === "settings");
 
   if (next === "expanded" && (wasClosed || opts?.resetDial)) {
     activeTransform = "RAW";
@@ -500,7 +501,9 @@ function renderExpandedLayer(snap: DeckSnapshot): string {
           ? "keycap-badge keycap-badge--json"
           : slot.kind === "CODE"
             ? "keycap-badge keycap-badge--code"
-            : "keycap-badge";
+            : slot.kind === "URL"
+              ? "keycap-badge keycap-badge--url"
+              : "keycap-badge";
 
       return `
         <div
@@ -517,20 +520,22 @@ function renderExpandedLayer(snap: DeckSnapshot): string {
               <span class="${badgeClass}">${slot.isSecret ? "SECRET" : slot.kind}</span>
             </div>
             <div class="keycap-right">
-              ${slot.isSecret ? `<span class="keycap-ttl" data-slot-ttl="${idx}">${formatCountdown(remMs)}</span>` : ""}
-              <span class="${ledClass}"></span>
+              <span class="keycap-telemetry">
+                ${slot.isSecret ? `<span class="keycap-ttl" data-slot-ttl="${idx}">${formatCountdown(remMs)}</span>` : ""}
+                <span class="${ledClass}"></span>
+              </span>
+              <div class="keycap-actions">
+                ${
+                  slot.isSecret
+                    ? ""
+                    : `<button type="button" class="cap-tool ${slot.locked ? "cap-tool--active" : ""}" data-tool="lock" data-idx="${idx}" title="${slot.locked ? "Unlock slot" : "Lock slot"}">${slot.locked ? ICONS.lock : ICONS.unlock}</button>`
+                }
+                <button type="button" class="cap-tool ${slot.isSecret ? "cap-tool--active" : ""}" data-tool="shield" data-idx="${idx}" title="${slot.isSecret ? "Mark as non-secret" : "Shield as secret"}">${ICONS.shield}</button>
+                <button type="button" class="cap-tool cap-tool--danger" data-tool="clear" data-idx="${idx}" title="${slot.isSecret ? "Burn secret now" : "Clear slot"}">${slot.isSecret ? ICONS.flame : ICONS.trash}</button>
+              </div>
             </div>
           </div>
           <div class="keycap-body ${slot.isSecret ? "keycap-body--secret" : ""}">${esc(slot.preview)}</div>
-          <div class="keycap-actions">
-            ${
-              slot.isSecret
-                ? ""
-                : `<button type="button" class="cap-tool ${slot.locked ? "cap-tool--active" : ""}" data-tool="lock" data-idx="${idx}" title="${slot.locked ? "Unlock slot" : "Lock slot"}">${slot.locked ? ICONS.lock : ICONS.unlock}</button>`
-            }
-            <button type="button" class="cap-tool ${slot.isSecret ? "cap-tool--active" : ""}" data-tool="shield" data-idx="${idx}" title="${slot.isSecret ? "Mark as non-secret" : "Shield as secret"}">${ICONS.shield}</button>
-            <button type="button" class="cap-tool cap-tool--danger" data-tool="clear" data-idx="${idx}" title="${slot.isSecret ? "Burn secret now" : "Clear slot"}">${slot.isSecret ? ICONS.flame : ICONS.trash}</button>
-          </div>
           ${
             slot.isSecret
               ? `<div class="burn-fuse"><div class="burn-fuse-fill" data-slot-fuse="${idx}" style="transform:scaleX(${ratio.toFixed(4)})"></div></div>`
@@ -548,7 +553,7 @@ function renderExpandedLayer(snap: DeckSnapshot): string {
           .slice(0, 8)
           .map(
             (q, i) =>
-              `<span class="zipper-chip ${i === 0 ? "zipper-chip--head" : ""} ${q.isSecret ? "zipper-chip--secret" : ""}" title="${esc(q.preview)}">#${i + 1} ${esc(q.preview)}</span>`,
+              `<span class="zipper-chip ${i === 0 ? "zipper-chip--head" : ""} ${q.isSecret ? "zipper-chip--secret" : ""}" title="${esc(q.preview)}"><span class="zipper-chip-dot"></span><span class="zipper-chip-text">#${i + 1} ${esc(q.preview)}</span></span>`,
           )
           .join("");
 
