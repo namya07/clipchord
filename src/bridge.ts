@@ -7,6 +7,7 @@ import type {
   PasteOutcome,
   StagedClipboardView,
   ToastEventPayload,
+  TransformMeta,
   TransformMode,
   TransformResult,
 } from "./types";
@@ -18,10 +19,12 @@ export type HudModeEvent = "compact" | "expanded" | "settings";
 
 export interface ClipChordBridge {
   getSnapshot(): Promise<DeckSnapshot>;
+  getTransforms(): Promise<TransformMeta[]>;
   refreshStagedClipboard(): Promise<DeckSnapshot>;
   commitStagedToSlot(captureId: number, slotIndex: number): Promise<DeckSnapshot>;
   commitStagedToQueue(captureId: number): Promise<DeckSnapshot>;
   storeSlot(slotIndex: number, content: string): Promise<DeckSnapshot>;
+  setSlotLabel(slotIndex: number, label: string | null): Promise<DeckSnapshot>;
   pasteSlot(slotIndex: number, transform: TransformMode): Promise<PasteOutcome>;
   popZipper(transform: TransformMode): Promise<PasteOutcome>;
   previewSlotTransform(slotIndex: number, transform: TransformMode): Promise<TransformResult>;
@@ -29,16 +32,34 @@ export interface ClipChordBridge {
   toggleSecretOverride(slotIndex: number): Promise<DeckSnapshot>;
   clearSlot(slotIndex: number): Promise<DeckSnapshot>;
   clearZipper(): Promise<DeckSnapshot>;
+  burnAllSecrets(): Promise<DeckSnapshot>;
+  pasteHistoryItem(id: number, transform: TransformMode): Promise<PasteOutcome>;
+  pinHistoryToSlot(id: number, slotIndex: number): Promise<DeckSnapshot>;
+  deleteHistoryItem(id: number): Promise<DeckSnapshot>;
+  clearHistory(): Promise<DeckSnapshot>;
   updateSettings(settings: AppSettings): Promise<DeckSnapshot>;
   collapseIsland(): Promise<void>;
   hideHud(): Promise<void>;
-  /** Preview-only helper to load sample text into the browser mock clipboard. */
+  /** Preview-only helpers for the browser sandbox. */
   stageDemoClipboard?(text: string): Promise<DeckSnapshot>;
   enqueueDemoItems?(items: string[]): Promise<DeckSnapshot>;
   onHudMode(cb: (mode: HudModeEvent) => void): Promise<UnlistenFn>;
   onDeckUpdated(cb: (snapshot: DeckSnapshot) => void): Promise<UnlistenFn>;
   onToast(cb: (payload: ToastEventPayload) => void): Promise<UnlistenFn>;
 }
+
+const TRANSFORM_REGISTRY: TransformMeta[] = [
+  { mode: "RAW", label: "RAW", description: "Paste original content verbatim", primary: true },
+  { mode: "TS", label: "TS", description: "Convert JSON object or array to TypeScript interfaces", primary: true },
+  { mode: "ENV", label: "ENV", description: "Flatten JSON or key/value lines into safe .env format", primary: true },
+  { mode: "1-LINE", label: "1-LINE", description: "Minify JSON or collapse multiline shell continuations", primary: true },
+  { mode: "CASE", label: "CASE", description: "Toggle snake_case and camelCase identifier tokens", primary: true },
+  { mode: "FMT", label: "FMT", description: "Validate and pretty-print JSON", primary: false },
+  { mode: "ZOD", label: "ZOD", description: "Generate a Zod schema from JSON", primary: false },
+  { mode: "YAML", label: "YAML", description: "Convert JSON into clean YAML", primary: false },
+  { mode: "B64", label: "B64", description: "Auto encode or decode UTF-8 Base64", primary: false },
+  { mode: "URL", label: "URL", description: "Auto percent-encode or decode URLs/components", primary: false },
+];
 
 // ---------------------------------------------------------------------------
 // Production Tauri v2 IPC Bridge
@@ -47,6 +68,7 @@ export interface ClipChordBridge {
 function createTauriBridge(): ClipChordBridge {
   return {
     getSnapshot: () => invoke<DeckSnapshot>("get_deck_snapshot"),
+    getTransforms: () => invoke<TransformMeta[]>("get_transforms"),
     refreshStagedClipboard: () => invoke<DeckSnapshot>("refresh_staged_clipboard"),
     commitStagedToSlot: (captureId, slotIndex) =>
       invoke<DeckSnapshot>("commit_staged_to_slot", { captureId, slotIndex }),
@@ -54,6 +76,8 @@ function createTauriBridge(): ClipChordBridge {
       invoke<DeckSnapshot>("commit_staged_to_queue", { captureId }),
     storeSlot: (slotIndex, content) =>
       invoke<DeckSnapshot>("store_slot", { slotIndex, content }),
+    setSlotLabel: (slotIndex, label) =>
+      invoke<DeckSnapshot>("set_slot_label", { slotIndex, label }),
     pasteSlot: (slotIndex, transform) =>
       invoke<PasteOutcome>("paste_slot", { slotIndex, transform }),
     popZipper: (transform) => invoke<PasteOutcome>("pop_zipper", { transform }),
@@ -65,6 +89,13 @@ function createTauriBridge(): ClipChordBridge {
       invoke<DeckSnapshot>("toggle_secret_override", { slotIndex }),
     clearSlot: (slotIndex) => invoke<DeckSnapshot>("clear_slot", { slotIndex }),
     clearZipper: () => invoke<DeckSnapshot>("clear_zipper"),
+    burnAllSecrets: () => invoke<DeckSnapshot>("burn_all_secrets"),
+    pasteHistoryItem: (id, transform) =>
+      invoke<PasteOutcome>("paste_history_item", { id, transform }),
+    pinHistoryToSlot: (id, slotIndex) =>
+      invoke<DeckSnapshot>("pin_history_to_slot", { id, slotIndex }),
+    deleteHistoryItem: (id) => invoke<DeckSnapshot>("delete_history_item", { id }),
+    clearHistory: () => invoke<DeckSnapshot>("clear_history"),
     updateSettings: (settings) =>
       invoke<DeckSnapshot>("update_settings", { settings }),
     collapseIsland: () => invoke<void>("collapse_island"),
@@ -85,6 +116,7 @@ function createTauriBridge(): ClipChordBridge {
 interface MockEntry {
   id: number;
   content: string;
+  label: string | null;
   kind: ContentKind;
   isSecret: boolean;
   secretType: string | null;
@@ -94,6 +126,9 @@ interface MockEntry {
   expiresAtMs: number | null;
   ttlSeconds: number | null;
 }
+
+const MAX_HISTORY_LEN = 40;
+const MAX_LABEL_CHARS = 20;
 
 const SECRET_PATTERNS: Array<{ label: string; regex: RegExp }> = [
   { label: "PEM Key", regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
@@ -109,6 +144,12 @@ const SECRET_PATTERNS: Array<{ label: string; regex: RegExp }> = [
   { label: "Auth Header", regex: /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/i },
   { label: "DB URL", regex: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|rediss|amqp|amqps):\/\/[^:\s/@]+:[^@\s]+@[^\s]+/i },
   { label: "Env Secret", regex: /^\s*(?:export\s+)?[A-Z0-9_]*(?:API_KEY|SECRET_KEY|PRIVATE_KEY|DB_PASSWORD|CLIENT_SECRET|ACCESS_TOKEN|AUTH_TOKEN|SIGNING_SECRET|WEBHOOK_SECRET)\s*=\s*['"]?[^\s'"]{6,}/im },
+];
+
+const CMD_PREFIXES = [
+  "$ ", "git ", "npm ", "npx ", "pnpm ", "yarn ", "cargo ", "docker ", "docker-compose ",
+  "kubectl ", "curl ", "wget ", "ssh ", "scp ", "pip ", "pip3 ", "python ", "python3 ",
+  "node ", "go ", "brew ", "apt ", "apt-get ", "sudo ", "make ", "ls ", "cd ", "grep ", "rg ", "chmod ",
 ];
 
 function detectSecret(raw: string): string | null {
@@ -158,19 +199,32 @@ function classifyContent(raw: string, isSecret: boolean): ContentKind {
   if (!t.includes("\n") && !t.includes(" ") && /^(https?|wss?):\/\//.test(t)) {
     return "URL";
   }
+  if (!t.includes("\n") && !t.includes(" ") && /^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(t)) {
+    return "EMAIL";
+  }
+  const firstLine = (t.split(/\r?\n/)[0] ?? "").trim();
+  if (CMD_PREFIXES.some((p) => firstLine.startsWith(p))) {
+    return "CMD";
+  }
   const upper = t.toUpperCase();
   if (
     upper.startsWith("SELECT ") ||
     upper.startsWith("INSERT ") ||
     upper.startsWith("UPDATE ") ||
     upper.startsWith("DELETE ") ||
-    /\b(const|let|function|export|import|fn|pub fn|def|class|interface|curl|docker|git)\b/.test(t) ||
+    /\b(const|let|function|export|import|fn|pub fn|def|class|interface)\b/.test(t) ||
     t.includes("=>") ||
     t.includes("===")
   ) {
     return "CODE";
   }
   return "TEXT";
+}
+
+function sanitizeLabel(label: string | null): string | null {
+  if (!label) return null;
+  const cleaned = label.trim().replace(/[\r\n]+/g, " ");
+  return cleaned ? cleaned.slice(0, MAX_LABEL_CHARS) : null;
 }
 
 function toPascal(raw: string): string {
@@ -287,6 +341,128 @@ function jsonToTs(input: string): TransformResult {
     };
   }
   return { mode: "TS", output: "", applied: false, redacted: false, fallbackReason: "Root JSON must be an object or array.", warning: null };
+}
+
+function jsonToZod(input: string): TransformResult {
+  const t = input.trim();
+  if (!t) return { mode: "ZOD", output: "", applied: false, redacted: false, fallbackReason: "Input is empty; expected a JSON object or array.", warning: null };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(t);
+  } catch {
+    return { mode: "ZOD", output: "", applied: false, redacted: false, fallbackReason: "Input is not valid JSON.", warning: null };
+  }
+
+  const zodExpr = (vals: unknown[], depth: number): string => {
+    if (!vals.length || depth > 8) return "z.unknown()";
+    const types: string[] = [];
+    const add = (x: string) => {
+      if (!types.includes(x)) types.push(x);
+    };
+    const objs: Record<string, unknown>[] = [];
+    const arrs: unknown[] = [];
+    let emptyArr = false;
+    for (const v of vals) {
+      if (v === null) add("z.null()");
+      else if (Array.isArray(v)) {
+        if (!v.length) emptyArr = true;
+        else arrs.push(...v);
+      } else if (typeof v === "object") objs.push(v as Record<string, unknown>);
+      else add(`z.${typeof v}()`);
+    }
+    if (objs.length) add(zodObj(objs, depth + 1));
+    if (arrs.length) add(`z.array(${zodExpr(arrs, depth + 1)})`);
+    else if (emptyArr) add("z.array(z.unknown())");
+    return types.length === 1 ? types[0] : `z.union([${types.join(", ")}])`;
+  };
+
+  const zodObj = (objs: Record<string, unknown>[], depth: number): string => {
+    const keys = new Map<string, unknown[]>();
+    for (const obj of objs) {
+      for (const [k, v] of Object.entries(obj)) {
+        const list = keys.get(k) ?? [];
+        list.push(v);
+        keys.set(k, list);
+      }
+    }
+    if (!keys.size) return "z.object({})";
+    const pad = "  ".repeat(depth);
+    const closePad = "  ".repeat(Math.max(0, depth - 1));
+    const lines = Array.from(keys.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, vals]) => {
+        const opt = vals.length < objs.length ? ".optional()" : "";
+        return `${pad}${tsKey(k)}: ${zodExpr(vals, depth)}${opt},`;
+      });
+    return `z.object({\n${lines.join("\n")}\n${closePad}})`;
+  };
+
+  if (Array.isArray(parsed)) {
+    const body = parsed.length ? `z.array(${zodExpr(parsed, 1)})` : "z.array(z.unknown())";
+    return { mode: "ZOD", output: `import { z } from "zod";\n\nexport const RootSchema = ${body};`, applied: true, redacted: false, fallbackReason: null, warning: null };
+  }
+  if (parsed && typeof parsed === "object") {
+    return { mode: "ZOD", output: `import { z } from "zod";\n\nexport const RootSchema = ${zodObj([parsed as Record<string, unknown>], 1)};`, applied: true, redacted: false, fallbackReason: null, warning: null };
+  }
+  return { mode: "ZOD", output: "", applied: false, redacted: false, fallbackReason: "Root JSON must be an object or array.", warning: null };
+}
+
+function jsonToYaml(input: string): TransformResult {
+  const t = input.trim();
+  if (!t) return { mode: "YAML", output: "", applied: false, redacted: false, fallbackReason: "Input is empty.", warning: null };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(t);
+  } catch {
+    return { mode: "YAML", output: "", applied: false, redacted: false, fallbackReason: "Input is not valid JSON.", warning: null };
+  }
+
+  const q = (s: string): string => {
+    const reserved = /^(true|false|null|yes|no|on|off|~|)$/i.test(s);
+    const numeric = s !== "" && !Number.isNaN(Number(s));
+    const special = /[\n:#"']|^\s|\s$|^[-*{}\[\]&!%@`>|]/.test(s);
+    if (reserved || numeric || special) {
+      return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "").replace(/\n/g, "\\n")}"`;
+    }
+    return s;
+  };
+  const yk = (k: string) => (/^[A-Za-z0-9_-]+$/.test(k) ? k : q(k));
+
+  const emit = (val: unknown, indent: number): string => {
+    const pad = "  ".repeat(indent);
+    if (val === null || val === undefined) return "null";
+    if (typeof val === "boolean" || typeof val === "number") return String(val);
+    if (typeof val === "string") return q(val);
+    if (Array.isArray(val)) {
+      if (!val.length) return "[]";
+      return val
+        .map((item) => {
+          if (item && typeof item === "object" && !Array.isArray(item) && Object.keys(item).length) {
+            const entries = Object.entries(item as Record<string, unknown>);
+            return entries
+              .map(([k, v], idx) => {
+                const nested = v && typeof v === "object" && (Array.isArray(v) ? v.length > 0 : Object.keys(v).length > 0);
+                const prefix = idx === 0 ? `${pad}- ` : `${pad}  `;
+                return nested ? `${prefix}${yk(k)}:\n${emit(v, indent + 2)}` : `${prefix}${yk(k)}: ${emit(v, indent + 2)}`;
+              })
+              .join("\n");
+          }
+          const nested = Array.isArray(item) && item.length > 0;
+          return nested ? `${pad}-\n${emit(item, indent + 1)}` : `${pad}- ${emit(item, indent + 1)}`;
+        })
+        .join("\n");
+    }
+    const entries = Object.entries(val as Record<string, unknown>);
+    if (!entries.length) return "{}";
+    return entries
+      .map(([k, v]) => {
+        const nested = v && typeof v === "object" && (Array.isArray(v) ? v.length > 0 : Object.keys(v).length > 0);
+        return nested ? `${pad}${yk(k)}:\n${emit(v, indent + 1)}` : `${pad}${yk(k)}: ${emit(v, indent + 1)}`;
+      })
+      .join("\n");
+  };
+
+  return { mode: "YAML", output: emit(parsed, 0), applied: true, redacted: false, fallbackReason: null, warning: null };
 }
 
 function sanitizeEnvKey(k: string): string {
@@ -410,11 +586,8 @@ function convertCase(input: string): TransformResult {
     const ch = input[i];
     if (quote) {
       out += ch;
-      if (ch === "\\" && i + 1 < input.length) {
-        out += input[++i];
-      } else if (ch === quote) {
-        quote = null;
-      }
+      if (ch === "\\" && i + 1 < input.length) out += input[++i];
+      else if (ch === quote) quote = null;
       i++;
       continue;
     }
@@ -458,6 +631,52 @@ function convertCase(input: string): TransformResult {
   };
 }
 
+function formatJson(input: string): TransformResult {
+  const t = input.trim();
+  if (!t) return { mode: "FMT", output: "", applied: false, redacted: false, fallbackReason: "Input is empty; expected valid JSON.", warning: null };
+  try {
+    return { mode: "FMT", output: JSON.stringify(JSON.parse(t), null, 2), applied: true, redacted: false, fallbackReason: null, warning: null };
+  } catch (err) {
+    return { mode: "FMT", output: "", applied: false, redacted: false, fallbackReason: `Invalid JSON: ${String(err)}`, warning: null };
+  }
+}
+
+function base64Auto(input: string): TransformResult {
+  const t = input.trim();
+  if (!t) return { mode: "B64", output: "", applied: false, redacted: false, fallbackReason: "Input is empty.", warning: null };
+  if (t.length >= 4 && t.length % 4 === 0 && /^[A-Za-z0-9+/]+=*$/.test(t)) {
+    try {
+      const bin = atob(t);
+      const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      if (text && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)) {
+        return { mode: "B64", output: text, applied: true, redacted: false, fallbackReason: null, warning: "Decoded from Base64." };
+      }
+    } catch {
+      /* encode instead */
+    }
+  }
+  const utf8 = new TextEncoder().encode(input);
+  let bin = "";
+  utf8.forEach((b) => {
+    bin += String.fromCharCode(b);
+  });
+  return { mode: "B64", output: btoa(bin), applied: true, redacted: false, fallbackReason: null, warning: "Encoded to Base64." };
+}
+
+function urlAuto(input: string): TransformResult {
+  const t = input.trim();
+  if (!t) return { mode: "URL", output: "", applied: false, redacted: false, fallbackReason: "Input is empty.", warning: null };
+  if (t.includes("%")) {
+    try {
+      return { mode: "URL", output: decodeURIComponent(t), applied: true, redacted: false, fallbackReason: null, warning: "URL-decoded." };
+    } catch {
+      /* encode instead */
+    }
+  }
+  return { mode: "URL", output: encodeURIComponent(t), applied: true, redacted: false, fallbackReason: null, warning: "URL-encoded." };
+}
+
 function applyTransform(input: string, mode: TransformMode): TransformResult {
   switch (mode) {
     case "RAW":
@@ -470,6 +689,16 @@ function applyTransform(input: string, mode: TransformMode): TransformResult {
       return toOneLine(input);
     case "CASE":
       return convertCase(input);
+    case "FMT":
+      return formatJson(input);
+    case "ZOD":
+      return jsonToZod(input);
+    case "YAML":
+      return jsonToYaml(input);
+    case "B64":
+      return base64Auto(input);
+    case "URL":
+      return urlAuto(input);
   }
 }
 
@@ -478,6 +707,7 @@ function createPreviewBridge(): ClipChordBridge {
   const alloc = () => nextId++;
   const slots: (MockEntry | null)[] = Array(9).fill(null);
   const queue: MockEntry[] = [];
+  const history: MockEntry[] = [];
   let stagedRaw: string | null = "SELECT user_id, billing_tier FROM workspaces WHERE is_active = true;";
   let stagedCapture: { view: StagedClipboardView; raw: string | null } | null = null;
   let settings: AppSettings = {
@@ -493,13 +723,19 @@ function createPreviewBridge(): ClipChordBridge {
   const toastListeners = new Set<(t: ToastEventPayload) => void>();
   const modeListeners = new Set<(m: HudModeEvent) => void>();
 
-  const makeEntry = (raw: string, locked = false, manualOverride = false): MockEntry => {
+  const makeEntry = (
+    raw: string,
+    label: string | null = null,
+    locked = false,
+    manualOverride = false,
+  ): MockEntry => {
     const detected = detectSecret(raw);
     const isSecret = manualOverride ? !detected : Boolean(detected);
     const now = Date.now();
     return {
       id: alloc(),
       content: raw,
+      label: sanitizeLabel(label),
       kind: classifyContent(raw, isSecret),
       isSecret,
       secretType: isSecret ? detected ?? "Manual Secret" : null,
@@ -509,6 +745,23 @@ function createPreviewBridge(): ClipChordBridge {
       expiresAtMs: isSecret ? now + settings.secretTtlSeconds * 1000 : null,
       ttlSeconds: isSecret ? settings.secretTtlSeconds : null,
     };
+  };
+
+  const recordHistory = (raw: string) => {
+    if (!raw.trim()) return;
+    const idx = history.findIndex((h) => h.content === raw);
+    if (idx >= 0) {
+      const [item] = history.splice(idx, 1);
+      item.createdAtMs = Date.now();
+      if (item.isSecret) {
+        item.ttlSeconds = settings.secretTtlSeconds;
+        item.expiresAtMs = Date.now() + settings.secretTtlSeconds * 1000;
+      }
+      history.unshift(item);
+      return;
+    }
+    history.unshift(makeEntry(raw));
+    if (history.length > MAX_HISTORY_LEN) history.length = MAX_HISTORY_LEN;
   };
 
   const stageCurrent = (): StagedClipboardView => {
@@ -541,10 +794,11 @@ function createPreviewBridge(): ClipChordBridge {
       emptyReason: null,
     };
     stagedCapture = { view, raw: stagedRaw };
+    recordHistory(stagedRaw);
     return view;
   };
 
-  // Seed realistic synthetic developer clips so the preview comes alive on first load.
+  // Seed realistic synthetic developer clips so preview comes alive immediately.
   const demoStripe = ["sk", "live", "demo99x7aB2cD3eF4gH59f2a"].join("_");
   slots[0] = makeEntry(
     JSON.stringify(
@@ -558,18 +812,22 @@ function createPreviewBridge(): ClipChordBridge {
       null,
       2,
     ),
+    "USER",
   );
   slots[1] = makeEntry(
     "SELECT user_id, created_at, plan_slug\nFROM active_workspaces\nWHERE trial_expired = false;",
+    "QUERY",
     true,
   );
-  slots[2] = makeEntry(demoStripe);
-  slots[3] = makeEntry("https://api.clipchord.dev/v2/webhooks/stripe");
+  slots[2] = makeEntry(demoStripe, "STRIPE");
+  slots[3] = makeEntry("https://api.clipchord.dev/v2/webhooks/stripe", "HOOK");
   slots[4] = makeEntry(
     "{\n  \"db\": { \"host\": \"127.0.0.1\", \"port\": 5432 },\n  \"app_name\": \"ClipChord Studio\"\n}",
+    "DB CFG",
   );
   slots[5] = makeEntry(
     "curl -X POST \\\n  https://api.clipchord.dev/v2/deploy \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"env\":\"prod\"}'",
+    "DEPLOY",
   );
 
   queue.push(
@@ -577,7 +835,25 @@ function createPreviewBridge(): ClipChordBridge {
     makeEntry(["ghp", "demoTokenForPreviewOnly9941"].join("_")),
     makeEntry("https://app.clipchord.dev/oauth/callback"),
   );
+
+  // Seed searchable history with diverse developer types
+  recordHistory("dev@clipchord.dev");
+  recordHistory("docker compose up -d --build");
+  recordHistory("https://api.clipchord.dev/v2/webhooks/stripe");
+  recordHistory(slots[0]!.content);
+  recordHistory(demoStripe);
   stageCurrent();
+
+  const toQueueView = (e: MockEntry) => ({
+    id: e.id,
+    preview: buildPreview(e.content, e.isSecret),
+    kind: e.kind,
+    isSecret: e.isSecret,
+    secretType: e.secretType,
+    createdAtMs: e.createdAtMs,
+    expiresAtMs: e.expiresAtMs,
+    ttlSeconds: e.ttlSeconds,
+  });
 
   const snapshot = (): DeckSnapshot => {
     const slotViews = slots.map((e, index) =>
@@ -586,6 +862,7 @@ function createPreviewBridge(): ClipChordBridge {
             index,
             id: e.id,
             preview: buildPreview(e.content, e.isSecret),
+            label: e.label,
             kind: e.kind,
             locked: e.locked,
             isSecret: e.isSecret,
@@ -597,23 +874,15 @@ function createPreviewBridge(): ClipChordBridge {
           }
         : null,
     );
-    const queueViews = queue.map((e) => ({
-      id: e.id,
-      preview: buildPreview(e.content, e.isSecret),
-      kind: e.kind,
-      isSecret: e.isSecret,
-      secretType: e.secretType,
-      createdAtMs: e.createdAtMs,
-      expiresAtMs: e.expiresAtMs,
-      ttlSeconds: e.ttlSeconds,
-    }));
     const expiries = [
       ...slots.filter((s): s is MockEntry => Boolean(s?.expiresAtMs)).map((s) => s.expiresAtMs!),
       ...queue.filter((q) => Boolean(q.expiresAtMs)).map((q) => q.expiresAtMs!),
+      ...history.filter((h) => Boolean(h.expiresAtMs)).map((h) => h.expiresAtMs!),
     ];
     return {
       slots: slotViews,
-      queue: queueViews,
+      queue: queue.map(toQueueView),
+      history: history.map(toQueueView),
       staged: stagedCapture?.view ?? null,
       settings: { ...settings },
       pasteCapability: {
@@ -626,7 +895,9 @@ function createPreviewBridge(): ClipChordBridge {
         { id: "pop", chord: settings.popChord, registered: true, error: null },
       ],
       secretCount:
-        slots.filter((s) => s?.isSecret).length + queue.filter((q) => q.isSecret).length,
+        slots.filter((s) => s?.isSecret).length +
+        queue.filter((q) => q.isSecret).length +
+        history.filter((h) => h.isSecret).length,
       nextExpiryMs: expiries.length ? Math.min(...expiries) : null,
     };
   };
@@ -641,7 +912,6 @@ function createPreviewBridge(): ClipChordBridge {
     toastListeners.forEach((cb) => cb(payload));
   };
 
-  // Live expiry check in browser preview
   window.setInterval(() => {
     const now = Date.now();
     let burned = 0;
@@ -657,18 +927,25 @@ function createPreviewBridge(): ClipChordBridge {
         burned++;
       }
     }
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].expiresAtMs && history[i].expiresAtMs! <= now) {
+        history.splice(i, 1);
+        burned++;
+      }
+    }
     if (burned > 0) {
       emitDeck();
       emitToast({
         kind: "burn",
         title: `Burned ${burned} secret${burned > 1 ? "s" : ""}`,
-        detail: "Zeroized from RAM preview",
+        detail: "Cleared from preview RAM",
       });
     }
   }, 500);
 
   return {
     getSnapshot: async () => snapshot(),
+    getTransforms: async () => TRANSFORM_REGISTRY,
     refreshStagedClipboard: async () => {
       try {
         if (navigator.clipboard?.readText) {
@@ -683,13 +960,12 @@ function createPreviewBridge(): ClipChordBridge {
     },
     commitStagedToSlot: async (captureId, slotIndex) => {
       if (slotIndex < 0 || slotIndex > 8) throw new Error("Slot out of range.");
-      if (slots[slotIndex]?.locked) {
-        throw new Error(`Slot ${slotIndex + 1} is locked. Unlock before overwriting.`);
-      }
+      if (slots[slotIndex]?.locked) throw new Error(`Slot ${slotIndex + 1} is locked. Unlock before overwriting.`);
       if (!stagedCapture || stagedCapture.view.captureId !== captureId || !stagedCapture.raw) {
         throw new Error("Staged clipboard expired or has no text.");
       }
       slots[slotIndex] = makeEntry(stagedCapture.raw);
+      recordHistory(stagedCapture.raw);
       return emitDeck();
     },
     commitStagedToQueue: async (captureId) => {
@@ -698,14 +974,20 @@ function createPreviewBridge(): ClipChordBridge {
         throw new Error("Staged clipboard expired or has no text.");
       }
       queue.push(makeEntry(stagedCapture.raw));
+      recordHistory(stagedCapture.raw);
       return emitDeck();
     },
     storeSlot: async (slotIndex, content) => {
       if (slotIndex < 0 || slotIndex > 8) throw new Error("Slot out of range.");
-      if (slots[slotIndex]?.locked) {
-        throw new Error(`Slot ${slotIndex + 1} is locked. Unlock before overwriting.`);
-      }
+      if (slots[slotIndex]?.locked) throw new Error(`Slot ${slotIndex + 1} is locked. Unlock before overwriting.`);
       slots[slotIndex] = makeEntry(content);
+      recordHistory(content);
+      return emitDeck();
+    },
+    setSlotLabel: async (slotIndex, label) => {
+      const entry = slots[slotIndex];
+      if (!entry) throw new Error(`Slot ${slotIndex + 1} is empty.`);
+      entry.label = sanitizeLabel(label);
       return emitDeck();
     },
     pasteSlot: async (slotIndex, transform) => {
@@ -716,7 +998,7 @@ function createPreviewBridge(): ClipChordBridge {
       try {
         await navigator.clipboard?.writeText(out);
       } catch {
-        /* clipboard optional in headless preview */
+        /* optional in preview */
       }
       return {
         delivery: settings.autoPaste ? "autoPasted" : "copiedOnly",
@@ -796,6 +1078,70 @@ function createPreviewBridge(): ClipChordBridge {
       queue.length = 0;
       return emitDeck();
     },
+    burnAllSecrets: async () => {
+      let count = 0;
+      for (let i = 0; i < slots.length; i++) {
+        if (slots[i]?.isSecret) {
+          slots[i] = null;
+          count++;
+        }
+      }
+      for (let i = queue.length - 1; i >= 0; i--) {
+        if (queue[i].isSecret) {
+          queue.splice(i, 1);
+          count++;
+        }
+      }
+      for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i].isSecret) {
+          history.splice(i, 1);
+          count++;
+        }
+      }
+      if (stagedCapture?.view.isSecret) {
+        stagedCapture = null;
+        stagedRaw = null;
+        count++;
+      }
+      const snap = emitDeck();
+      emitToast({
+        kind: "burn",
+        title: count > 0 ? `Burned ${count} secret(s)` : "No active secrets",
+        detail: "Cleared from slots, queue & history",
+      });
+      return snap;
+    },
+    pasteHistoryItem: async (id, transform) => {
+      const entry = history.find((h) => h.id === id);
+      if (!entry) throw new Error("History item not found.");
+      const res = applyTransform(entry.content, transform);
+      const out = res.applied ? res.output : entry.content;
+      return {
+        delivery: settings.autoPaste ? "autoPasted" : "copiedOnly",
+        fallbackReason: settings.autoPaste ? null : "Auto-Paste disabled in settings.",
+        transformUsed: res.applied ? transform : "RAW",
+        transformFallback: res.applied ? null : res.fallbackReason,
+        snapshot: snapshot(),
+        previewOutput: entry.isSecret ? `[SECRET PASTED — ${maskSecret(entry.content)}]` : out,
+      };
+    },
+    pinHistoryToSlot: async (id, slotIndex) => {
+      if (slotIndex < 0 || slotIndex > 8) throw new Error("Slot out of range.");
+      if (slots[slotIndex]?.locked) throw new Error(`Slot ${slotIndex + 1} is locked.`);
+      const item = history.find((h) => h.id === id);
+      if (!item) throw new Error("History item not found.");
+      slots[slotIndex] = makeEntry(item.content);
+      return emitDeck();
+    },
+    deleteHistoryItem: async (id) => {
+      const idx = history.findIndex((h) => h.id === id);
+      if (idx >= 0) history.splice(idx, 1);
+      return emitDeck();
+    },
+    clearHistory: async () => {
+      history.length = 0;
+      return emitDeck();
+    },
     updateSettings: async (next) => {
       settings = {
         ...next,
@@ -820,6 +1166,7 @@ function createPreviewBridge(): ClipChordBridge {
     enqueueDemoItems: async (items: string[]) => {
       for (const item of items) {
         if (queue.length < 50) queue.push(makeEntry(item));
+        recordHistory(item);
       }
       return emitDeck();
     },

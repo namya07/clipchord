@@ -1,6 +1,23 @@
-export type ContentKind = "SECRET" | "JSON" | "URL" | "CODE" | "TEXT";
+export type ContentKind =
+  | "SECRET"
+  | "JSON"
+  | "URL"
+  | "EMAIL"
+  | "CMD"
+  | "CODE"
+  | "TEXT";
 
-export type TransformMode = "RAW" | "TS" | "ENV" | "1-LINE" | "CASE";
+export type TransformMode =
+  | "RAW"
+  | "TS"
+  | "ENV"
+  | "1-LINE"
+  | "CASE"
+  | "FMT"
+  | "ZOD"
+  | "YAML"
+  | "B64"
+  | "URL";
 
 export const TRANSFORM_MODES: TransformMode[] = [
   "RAW",
@@ -10,9 +27,35 @@ export const TRANSFORM_MODES: TransformMode[] = [
   "CASE",
 ];
 
+export const EXTENDED_TRANSFORM_MODES: TransformMode[] = [
+  "FMT",
+  "ZOD",
+  "YAML",
+  "B64",
+  "URL",
+];
+
+export const ALL_TRANSFORM_MODES: TransformMode[] = [
+  ...TRANSFORM_MODES,
+  ...EXTENDED_TRANSFORM_MODES,
+];
+
+export interface TransformMeta {
+  mode: TransformMode;
+  label: string;
+  description: string;
+  primary: boolean;
+}
+
 export type ThemeMode = "dark" | "light";
 
-export type IslandState = "compact" | "toast" | "expanded" | "settings";
+export type IslandState =
+  | "compact"
+  | "toast"
+  | "expanded"
+  | "history"
+  | "palette"
+  | "settings";
 
 export type PasteMode = "autoPaste" | "copyOnly";
 
@@ -33,6 +76,7 @@ export interface SlotView {
   index: number;
   id: number;
   preview: string;
+  label: string | null;
   kind: ContentKind;
   locked: boolean;
   isSecret: boolean;
@@ -81,6 +125,7 @@ export interface ShortcutBindingStatus {
 export interface DeckSnapshot {
   slots: (SlotView | null)[];
   queue: QueueItemView[];
+  history: QueueItemView[];
   staged: StagedClipboardView | null;
   settings: AppSettings;
   pasteCapability: PasteCapability;

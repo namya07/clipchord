@@ -14,11 +14,12 @@ use tokio::sync::Notify;
 
 use core::models::{
     AppSettings, DeckSnapshot, PasteDelivery, PasteMode, PasteOutcome, ShortcutBindingStatus,
-    ToastEventPayload, ToastKind, TransformMode, TransformResult,
+    ToastEventPayload, ToastKind, TransformMeta, TransformMode, TransformResult,
 };
 use core::persistence;
 use core::secrets::sha256_bytes;
 use core::store::{now_epoch_ms, DeckStore};
+use core::transforms::transform_registry;
 use platform::paste::{detect_paste_capability, inject_paste_keystroke};
 
 const EVENT_HUD_MODE: &str = "clipchord://hud-mode";
@@ -360,13 +361,22 @@ fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
     let open_item = MenuItem::with_id(app, "open", "Open ClipChord Island", true, None::<&str>)?;
     let stash_item = MenuItem::with_id(app, "stash", "Stash Clipboard", true, None::<&str>)?;
     let pop_item = MenuItem::with_id(app, "pop", "Pop Zipper Queue", true, None::<&str>)?;
+    let burn_item = MenuItem::with_id(app, "burn", "Burn All Secrets", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit ClipChord", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
-        &[&open_item, &stash_item, &pop_item, &settings_item, &sep, &quit_item],
+        &[
+            &open_item,
+            &stash_item,
+            &pop_item,
+            &burn_item,
+            &settings_item,
+            &sep,
+            &quit_item,
+        ],
     )?;
 
     let mut builder = TrayIconBuilder::new()
@@ -378,6 +388,29 @@ fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
             match event.id.as_ref() {
                 "open" | "stash" => show_hud_mode(app_handle, state.inner(), "expanded", true),
                 "settings" => show_hud_mode(app_handle, state.inner(), "settings", false),
+                "burn" => {
+                    let report = {
+                        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.burn_all_secrets()
+                    };
+                    clear_clipboard_if_matches(
+                        app_handle,
+                        state.inner(),
+                        &report.should_clear_clipboard_hashes,
+                    );
+                    state.expiry_notify.notify_one();
+                    emit_deck(app_handle, state.inner());
+                    emit_toast(
+                        app_handle,
+                        ToastKind::Burn,
+                        if report.total() > 0 {
+                            format!("Burned {} secret(s)", report.total())
+                        } else {
+                            "No active secrets".to_string()
+                        },
+                        Some("Cleared from slots, queue, history & matching clipboard".to_string()),
+                    );
+                }
                 "pop" => {
                     let cloned = app_handle.clone();
                     tauri::async_runtime::spawn(async move {
@@ -431,6 +464,8 @@ fn refresh_staged_clipboard(app: AppHandle, state: State<'_, AppState>) -> Resul
         guard.stage_clipboard(raw, now_epoch_ms());
         guard.snapshot()
     };
+    state.expiry_notify.notify_one();
+    state.persist_non_secret_deck();
     let _ = app.emit(EVENT_DECK_UPDATED, &snap);
     Ok(snap)
 }
@@ -584,6 +619,111 @@ fn clear_zipper(app: AppHandle, state: State<'_, AppState>) -> Result<DeckSnapsh
 }
 
 #[tauri::command]
+fn get_transforms() -> Vec<TransformMeta> {
+    transform_registry()
+}
+
+#[tauri::command]
+fn set_slot_label(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    slot_index: usize,
+    label: Option<String>,
+) -> Result<DeckSnapshot, String> {
+    {
+        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        guard.set_slot_label(slot_index, label)?;
+    }
+    state.persist_non_secret_deck();
+    Ok(emit_deck(&app, state.inner()))
+}
+
+#[tauri::command]
+fn burn_all_secrets(app: AppHandle, state: State<'_, AppState>) -> Result<DeckSnapshot, String> {
+    let report = {
+        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        guard.burn_all_secrets()
+    };
+    clear_clipboard_if_matches(&app, state.inner(), &report.should_clear_clipboard_hashes);
+    state.expiry_notify.notify_one();
+    let snap = emit_deck(&app, state.inner());
+    emit_toast(
+        &app,
+        ToastKind::Burn,
+        if report.total() > 0 {
+            format!("Burned {} secret(s)", report.total())
+        } else {
+            "No active secrets".to_string()
+        },
+        Some("Cleared from slots, queue, history & matching clipboard".to_string()),
+    );
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn paste_history_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: u64,
+    transform: TransformMode,
+) -> Result<PasteOutcome, String> {
+    let prepared = {
+        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        guard.prepare_paste_history(id, transform)?
+    };
+    finish_paste_delivery(&app, state.inner(), prepared, true).await
+}
+
+#[tauri::command]
+fn pin_history_to_slot(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: u64,
+    slot_index: usize,
+) -> Result<DeckSnapshot, String> {
+    let is_secret = {
+        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        guard.pin_history_to_slot(id, slot_index, now_epoch_ms())?
+    };
+    if is_secret {
+        state.expiry_notify.notify_one();
+    } else {
+        state.persist_non_secret_deck();
+    }
+    Ok(emit_deck(&app, state.inner()))
+}
+
+#[tauri::command]
+fn delete_history_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: u64,
+) -> Result<DeckSnapshot, String> {
+    let maybe_hash = {
+        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        guard.delete_history_item(id)
+    };
+    if let Some(hash) = maybe_hash {
+        clear_clipboard_if_matches(&app, state.inner(), &[hash]);
+    }
+    state.expiry_notify.notify_one();
+    state.persist_non_secret_deck();
+    Ok(emit_deck(&app, state.inner()))
+}
+
+#[tauri::command]
+fn clear_history(app: AppHandle, state: State<'_, AppState>) -> Result<DeckSnapshot, String> {
+    let hashes = {
+        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        guard.clear_history()
+    };
+    clear_clipboard_if_matches(&app, state.inner(), &hashes);
+    state.expiry_notify.notify_one();
+    state.persist_non_secret_deck();
+    Ok(emit_deck(&app, state.inner()))
+}
+
+#[tauri::command]
 fn update_settings(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -721,10 +861,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_deck_snapshot,
+            get_transforms,
             refresh_staged_clipboard,
             commit_staged_to_slot,
             commit_staged_to_queue,
             store_slot,
+            set_slot_label,
             paste_slot,
             pop_zipper,
             preview_slot_transform,
@@ -732,6 +874,11 @@ pub fn run() {
             toggle_secret_override,
             clear_slot,
             clear_zipper,
+            burn_all_secrets,
+            paste_history_item,
+            pin_history_to_slot,
+            delete_history_item,
+            clear_history,
             update_settings,
             collapse_island,
             hide_hud,

@@ -96,6 +96,7 @@ mod tests {
         let mut deck = PersistedDeck::default();
         deck.slots[0] = Some(PersistedEntry {
             content: "SELECT 1;".to_string(),
+            label: Some("SQL".to_string()),
             locked: true,
             manual_override: false,
             created_at_ms: 42,
@@ -125,7 +126,7 @@ mod tests {
         fs::write(dir.join(DECK_FILE), b"{not valid json").unwrap();
 
         let loaded = load_deck(&dir);
-        assert_eq!(loaded.schema_version, 1);
+        assert_eq!(loaded.schema_version, 2);
         assert!(dir.join(format!("{DECK_FILE}.corrupt.bak")).exists());
 
         let _ = fs::remove_dir_all(&dir);

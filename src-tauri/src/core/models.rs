@@ -3,6 +3,8 @@ use zeroize::Zeroizing;
 
 pub const SLOT_COUNT: usize = 9;
 pub const MAX_QUEUE_LEN: usize = 50;
+pub const MAX_HISTORY_LEN: usize = 40;
+pub const MAX_LABEL_CHARS: usize = 20;
 pub const MAX_PAYLOAD_BYTES: usize = 512 * 1024;
 pub const MAX_PREVIEW_CHARS: usize = 240;
 pub const MIN_SECRET_TTL_SECONDS: u64 = 30;
@@ -28,6 +30,8 @@ pub enum ContentKind {
     Secret,
     Json,
     Url,
+    Email,
+    Cmd,
     Code,
     Text,
 }
@@ -45,6 +49,16 @@ pub enum TransformMode {
     OneLine,
     #[serde(rename = "CASE")]
     Case,
+    #[serde(rename = "FMT")]
+    Fmt,
+    #[serde(rename = "ZOD")]
+    Zod,
+    #[serde(rename = "YAML")]
+    Yaml,
+    #[serde(rename = "B64")]
+    B64,
+    #[serde(rename = "URL")]
+    Url,
 }
 
 impl TransformMode {
@@ -55,8 +69,22 @@ impl TransformMode {
             Self::Env => "ENV",
             Self::OneLine => "1-LINE",
             Self::Case => "CASE",
+            Self::Fmt => "FMT",
+            Self::Zod => "ZOD",
+            Self::Yaml => "YAML",
+            Self::B64 => "B64",
+            Self::Url => "URL",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransformMeta {
+    pub mode: TransformMode,
+    pub label: String,
+    pub description: String,
+    pub primary: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -121,6 +149,7 @@ impl AppSettings {
 pub struct ClipEntry {
     pub id: u64,
     pub content: Zeroizing<String>,
+    pub label: Option<String>,
     pub kind: ContentKind,
     pub is_secret: bool,
     pub secret_type: Option<String>,
@@ -150,6 +179,7 @@ pub struct SlotView {
     pub index: usize,
     pub id: u64,
     pub preview: String,
+    pub label: Option<String>,
     pub kind: ContentKind,
     pub locked: bool,
     pub is_secret: bool,
@@ -215,6 +245,7 @@ pub struct ShortcutBindingStatus {
 pub struct DeckSnapshot {
     pub slots: Vec<Option<SlotView>>,
     pub queue: Vec<QueueItemView>,
+    pub history: Vec<QueueItemView>,
     pub staged: Option<StagedClipboardView>,
     pub settings: AppSettings,
     pub paste_capability: PasteCapability,
@@ -274,6 +305,8 @@ pub struct ToastEventPayload {
 #[serde(rename_all = "camelCase")]
 pub struct PersistedEntry {
     pub content: String,
+    #[serde(default)]
+    pub label: Option<String>,
     pub locked: bool,
     pub manual_override: bool,
     pub created_at_ms: u64,
@@ -285,14 +318,17 @@ pub struct PersistedDeck {
     pub schema_version: u32,
     pub slots: Vec<Option<PersistedEntry>>,
     pub queue: Vec<PersistedEntry>,
+    #[serde(default)]
+    pub history: Vec<PersistedEntry>,
 }
 
 impl Default for PersistedDeck {
     fn default() -> Self {
         Self {
-            schema_version: 1,
+            schema_version: 2,
             slots: vec![None; SLOT_COUNT],
             queue: Vec::new(),
+            history: Vec::new(),
         }
     }
 }

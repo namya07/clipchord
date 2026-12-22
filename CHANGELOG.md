@@ -5,6 +5,20 @@ All notable changes to **ClipChord** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-22
+
+### Added
+- **Searchable History View**: Bounded 40-entry ring buffer with deduplication, instant search, smart content-type filter pills (`JSON`, `CODE`, `CMD`, `URL`, `EMAIL`, `SECRET`), one-click paste, pin-to-slot, and delete. Non-secret history persists in `deck.json` (schema v2, backwards-compatible with v1); secret history stays RAM-only with TTL burn.
+- **Universal Command Palette (`Ctrl/Cmd+K`)**: Keyboard-first inline palette searching actions, all 10 transforms, occupied slots, and recent history items.
+- **Customizable Inline Slot Labels**: Click the pencil icon on any occupied keycap to assign a short custom label (up to 20 chars, persisted with non-secret slots).
+- **Expanded 10-Mode Transform Registry (`+5`)**: Added `FMT` (JSON validate & pretty-print), `ZOD` (JSON → Zod schema), `YAML` (JSON → YAML), `B64` (auto Base64 encode/decode), and `URL` (auto percent encode/decode) alongside the 5 primary dial modes.
+- **Smart `EMAIL` & `CMD` Classification**: Automatically distinguishes email addresses and shell/terminal commands from generic code/text.
+- **Emergency "Burn All Secrets"**: One-click / tray / palette command purging all active secrets across slots, queue, history, staged capture, and matching OS clipboard.
+- **Developer Docs**: Added [`docs/architecture.md`](docs/architecture.md) and [`docs/transformation-engine.md`](docs/transformation-engine.md).
+
+### Changed
+- Tightened `SECURITY.md` and UI copy to honestly describe best-effort secret handling and OS/memory limitations without over-claiming guaranteed RAM erasure.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added

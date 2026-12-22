@@ -1,20 +1,25 @@
 # Security Policy
 
-## Security & Threat Model
+## Security & Honest Threat Model
 
-ClipChord is designed as a **local-first, zero-telemetry** desktop utility:
-- **Zero network calls**: No cloud sync, no accounts, no analytics.
-- **RAM-only secrets**: Entries detected as secrets (or manually shielded) are held inside `zeroize::Zeroizing<String>`, excluded from `deck.json`, masked across IPC, cannot be locked past expiry, and trigger SHA-256-matched OS clipboard clearing after paste or TTL expiration.
+ClipChord is a **local-first, zero-telemetry** desktop utility:
+- **Zero network calls**: No cloud sync, no accounts, no analytics, no built-in HTTP client.
+- **Secret handling (best-effort RAM-only)**: Entries detected as secrets (or manually shielded) are wrapped in `zeroize::Zeroizing<String>`, excluded from `deck.json`, masked across IPC previews, un-lockable past expiry, and cleared from the OS clipboard via SHA-256 match after paste or TTL expiration.
+- **Emergency Clear ("Burn All Secrets")**: Available from the System Tray, Settings panel, History view, and Command Palette (`Ctrl/Cmd+K`) to immediately clear all active secrets from slots, queue, history, staged capture, and matching OS clipboard contents.
 - **Least-privilege WebView**: `src-tauri/capabilities/default.json` does not grant JavaScript direct clipboard or global-shortcut permissions.
 - **Private local storage**: Non-secret persistence files (`deck.json`, `settings.json`) are written atomically with `0o600` permissions inside a `0o700` directory on Unix.
 
-**Out of scope:** ClipChord does not claim protection against compromised root/admin processes, kernel memory forensics, or unencrypted OS swap/hibernation files.
+### Explicit Limitations (Please Read)
+- **No guaranteed memory erasure**: Rust `String` clones, serialization buffers, WebView GC, OS clipboard managers, and swap/hibernation pagefiles may retain temporary copies that user-space apps cannot reliably erase. Do not rely on any clipboard utility as a vault for production master keys.
+- **Pattern-based detection isn't infallible**: High-precision regex detection avoids noisy false positives (like UUIDs/SHAs) but cannot recognize every custom token format. Use the manual **Shield** toggle on any sensitive slot when needed.
+- **Prior OS clipboard exposure**: Another app running on your machine may read a copied secret *before* ClipChord clears the OS clipboard. Clearing only prevents *future* accidental pastes.
 
 ## Supported Versions
 
 | Version | Supported |
 | --- | --- |
-| `0.1.x` | Yes |
+| `0.2.x` | Yes |
+| `0.1.x` | Security fixes only (upgrade to `0.2.x`) |
 
 ## Reporting a Vulnerability
 

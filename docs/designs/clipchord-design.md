@@ -157,4 +157,15 @@ clipchord/
 - **Single Instance**: `tauri-plugin-single-instance` prevents duplicate tray icons and routes `--toggle` / `--pop` CLI invocations to the running daemon.
 - **Zero-Idle Secret Timer**: Uses `tokio::time::timeout(deadline - now, notify.notified())` against wall-clock UTC epoch so secrets expire accurately across sleep/hibernation without 1-second polling or extra Tokio `macros` features.
 - **Tray Blur Debounce**: `180ms` debounce prevents blur-then-tray-click bounce loops.
-- **Keyboard Focus Guard**: Deck hotkeys (`1–9`, `Q`, `Tab`, `S`, arrows) stand down whenever Settings is open or focus is inside an `<input>`, `<textarea>`, or `<select>`.
+- **Keyboard Focus Guard**: Deck hotkeys (`1–9`, `Q`, `Tab`, `S`, arrows) stand down whenever Settings, History, Command Palette, or inline slot label editing is active, or focus is inside an `<input>`, `<textarea>`, or `<select>`.
+
+## 8. v0.2.0 Evolution (Adopted Post-Review Improvements)
+
+Selective, high-leverage improvements adopted without bloating ClipChord into an API client or cloud tool:
+- **Searchable History View (`MAX_HISTORY_LEN = 40`)**: Deduplicated ring buffer recorded on explicit stage/store/enqueue events; non-secret history persisted in `deck.json` (`schemaVersion: 2`, backwards-compatible with v1 via `#[serde(default)]`); secret history stays RAM-only with TTL auto-burn.
+- **Universal Command Palette (`Ctrl/Cmd+K`)**: Inline keyboard-first search across quick actions (`Burn All Secrets`, `Open History`, `Toggle Theme`, `Clear Zipper`, `Clear History`, `Refresh Clipboard`, `Open Settings`), all 10 transforms, occupied slots, and recent history.
+- **Customizable Inline Slot Labels (`MAX_LABEL_CHARS = 20`)**: Optional label stored on non-secret `PersistedEntry` and rendered directly on the keycap header.
+- **10-Mode Transform Registry (`transforms::transform_registry`)**: Added `FMT`, `ZOD`, `YAML`, `B64`, and `URL` behind a `+5` strip and the Command Palette (see [`docs/transformation-engine.md`](../transformation-engine.md)).
+- **Smart `EMAIL` & `CMD` Detection**: Added precedence `Secret > Json > Url > Email > Cmd > Code > Text`.
+- **Emergency `burn_all_secrets`**: Exposed via IPC, System Tray, Command Palette, History, and Settings; purges secrets across slots, queue, history, staged capture, and SHA-256-matched OS clipboard.
+- **Honest Security Positioning**: `SECURITY.md` explicitly states that best-effort RAM zeroization cannot guarantee erasure from OS swap, clipboard managers, or intermediate allocations.

@@ -41,9 +41,9 @@ export function createPlayground(handlers: PlaygroundHandlers): PlaygroundContro
         <header class="pg-hero">
           <h1>ClipChord</h1>
           <p>
-            A Dynamic Island hardware switchboard for your clipboard. Click the pill above to morph open the
-            3&times;3 tactile keycap deck, test live <strong>TS / ENV / 1-LINE / CASE</strong> transforms,
-            or watch secrets auto-burn from RAM.
+            A Dynamic Island hardware switchboard for your clipboard. Open the
+            3&times;3 labeled keycap deck, press <strong>Ctrl/Cmd+K</strong> for the Command Palette,
+            try 10 live transforms (<strong>TS, ZOD, YAML, B64&hellip;</strong>), or search RAM-first history.
           </p>
           <div class="pg-actions">
             <button type="button" class="pg-btn pg-btn--primary" id="pg-toggle-island">Toggle Island</button>

@@ -6,8 +6,8 @@ use zeroize::Zeroizing;
 use super::models::{
     AppSettings, ClipEntry, ContentKind, DeckSnapshot, PasteCapability, PasteMode, PersistedDeck,
     PersistedEntry, QueueItemView, ShortcutBindingStatus, SlotView, StagedCapture,
-    StagedClipboardView, TransformMode, TransformResult, MAX_PAYLOAD_BYTES, MAX_QUEUE_LEN,
-    SLOT_COUNT,
+    StagedClipboardView, TransformMode, TransformResult, MAX_HISTORY_LEN, MAX_LABEL_CHARS,
+    MAX_PAYLOAD_BYTES, MAX_QUEUE_LEN, SLOT_COUNT,
 };
 use super::secrets::{build_preview, classify_content, detect_secret, sha256_bytes};
 use super::transforms::apply_transform;
@@ -34,18 +34,24 @@ pub struct PreparedPaste {
 pub struct BurnReport {
     pub burned_slots: usize,
     pub burned_queue_items: usize,
+    pub burned_history_items: usize,
+    pub burned_staged: bool,
     pub should_clear_clipboard_hashes: Vec<[u8; 32]>,
 }
 
 impl BurnReport {
     pub fn total(&self) -> usize {
-        self.burned_slots + self.burned_queue_items
+        self.burned_slots
+            + self.burned_queue_items
+            + self.burned_history_items
+            + usize::from(self.burned_staged)
     }
 }
 
 pub struct DeckStore {
     slots: [Option<ClipEntry>; SLOT_COUNT],
     queue: VecDeque<ClipEntry>,
+    history: VecDeque<ClipEntry>,
     staged: Option<StagedCapture>,
     settings: AppSettings,
     paste_capability: PasteCapability,
@@ -59,6 +65,7 @@ impl DeckStore {
         Self {
             slots: std::array::from_fn(|_| None),
             queue: VecDeque::new(),
+            history: VecDeque::new(),
             staged: None,
             settings: settings.sanitized(),
             paste_capability,
@@ -110,6 +117,7 @@ impl DeckStore {
     fn make_entry(
         &mut self,
         raw: String,
+        label: Option<String>,
         created_at_ms: u64,
         locked: bool,
         manual_override: bool,
@@ -145,6 +153,7 @@ impl DeckStore {
         Ok(ClipEntry {
             id: self.alloc_id(),
             content: Zeroizing::new(raw),
+            label: sanitize_label(label),
             kind,
             is_secret,
             secret_type,
@@ -154,6 +163,35 @@ impl DeckStore {
             expires_at_ms,
             ttl_seconds,
         })
+    }
+
+    /// Record a copy/store event into the bounded history ring buffer, deduplicating exact matches.
+    pub fn record_history(&mut self, raw: String, now_ms: u64) -> bool {
+        if raw.trim().is_empty() || raw.len() > MAX_PAYLOAD_BYTES {
+            return false;
+        }
+        if let Some(pos) = self.history.iter().position(|h| h.content.as_str() == raw.as_str()) {
+            if let Some(mut existing) = self.history.remove(pos) {
+                existing.created_at_ms = now_ms;
+                if existing.is_secret {
+                    let ttl = self.settings.secret_ttl_seconds;
+                    existing.ttl_seconds = Some(ttl);
+                    existing.expires_at_ms = Some(now_ms.saturating_add(ttl * 1000));
+                }
+                let is_secret = existing.is_secret;
+                self.history.push_front(existing);
+                return is_secret;
+            }
+        }
+        let Ok(entry) = self.make_entry(raw, None, now_ms, false, false) else {
+            return false;
+        };
+        let is_secret = entry.is_secret;
+        self.history.push_front(entry);
+        while self.history.len() > MAX_HISTORY_LEN {
+            self.history.pop_back();
+        }
+        is_secret
     }
 
     /// Snapshot current OS clipboard text once into RAM to eliminate preview-vs-commit races.
@@ -211,8 +249,15 @@ impl DeckStore {
             },
         };
 
+        let staged_text_for_history = capture
+            .content
+            .as_ref()
+            .map(|z| z.to_string());
         let view = staged_to_view(&capture);
         self.staged = Some(capture);
+        if let Some(txt) = staged_text_for_history {
+            self.record_history(txt, now_ms);
+        }
         view
     }
 
@@ -238,9 +283,10 @@ impl DeckStore {
             .ok_or_else(|| "Staged clipboard expired or has no text.".to_string())?
             .to_string();
 
-        let entry = self.make_entry(content, now_ms, false, false)?;
+        let entry = self.make_entry(content.clone(), None, now_ms, false, false)?;
         let is_secret = entry.is_secret;
         self.slots[slot_index] = Some(entry);
+        self.record_history(content, now_ms);
         Ok(is_secret)
     }
 
@@ -256,9 +302,10 @@ impl DeckStore {
             .ok_or_else(|| "Staged clipboard expired or has no text.".to_string())?
             .to_string();
 
-        let entry = self.make_entry(content, now_ms, false, false)?;
+        let entry = self.make_entry(content.clone(), None, now_ms, false, false)?;
         let is_secret = entry.is_secret;
         self.queue.push_back(entry);
+        self.record_history(content, now_ms);
         Ok(is_secret)
     }
 
@@ -272,9 +319,10 @@ impl DeckStore {
         if self.slots[slot_index].as_ref().is_some_and(|s| s.locked) {
             return Err(format!("Slot {} is locked. Unlock before overwriting.", slot_index + 1));
         }
-        let entry = self.make_entry(content, now_ms, false, false)?;
+        let entry = self.make_entry(content.clone(), None, now_ms, false, false)?;
         let is_secret = entry.is_secret;
         self.slots[slot_index] = Some(entry);
+        self.record_history(content, now_ms);
         Ok(is_secret)
     }
 
@@ -282,10 +330,84 @@ impl DeckStore {
         if self.queue.len() >= MAX_QUEUE_LEN {
             return Err(format!("Zipper queue is full (max {MAX_QUEUE_LEN} items)."));
         }
-        let entry = self.make_entry(content, now_ms, false, false)?;
+        let entry = self.make_entry(content.clone(), None, now_ms, false, false)?;
         let is_secret = entry.is_secret;
         self.queue.push_back(entry);
+        self.record_history(content, now_ms);
         Ok(is_secret)
+    }
+
+    pub fn set_slot_label(
+        &mut self,
+        slot_index: usize,
+        label: Option<String>,
+    ) -> Result<Option<String>, String> {
+        validate_slot_index(slot_index)?;
+        let slot = self.slots[slot_index]
+            .as_mut()
+            .ok_or_else(|| format!("Slot {} is empty.", slot_index + 1))?;
+        slot.label = sanitize_label(label);
+        Ok(slot.label.clone())
+    }
+
+    pub fn delete_history_item(&mut self, id: u64) -> Option<[u8; 32]> {
+        let pos = self.history.iter().position(|h| h.id == id)?;
+        let removed = self.history.remove(pos)?;
+        removed
+            .is_secret
+            .then(|| sha256_bytes(removed.content.as_str()))
+    }
+
+    pub fn clear_history(&mut self) -> Vec<[u8; 32]> {
+        let mut hashes = Vec::new();
+        while let Some(entry) = self.history.pop_front() {
+            if entry.is_secret {
+                hashes.push(sha256_bytes(entry.content.as_str()));
+            }
+        }
+        hashes
+    }
+
+    pub fn pin_history_to_slot(
+        &mut self,
+        id: u64,
+        slot_index: usize,
+        now_ms: u64,
+    ) -> Result<bool, String> {
+        validate_slot_index(slot_index)?;
+        if self.slots[slot_index].as_ref().is_some_and(|s| s.locked) {
+            return Err(format!("Slot {} is locked. Unlock before overwriting.", slot_index + 1));
+        }
+        let content = self
+            .history
+            .iter()
+            .find(|h| h.id == id)
+            .ok_or_else(|| "History item not found.".to_string())?
+            .content
+            .to_string();
+        let entry = self.make_entry(content, None, now_ms, false, false)?;
+        let is_secret = entry.is_secret;
+        self.slots[slot_index] = Some(entry);
+        Ok(is_secret)
+    }
+
+    pub fn prepare_paste_history(
+        &mut self,
+        id: u64,
+        mode: TransformMode,
+    ) -> Result<PreparedPaste, String> {
+        let entry = self
+            .history
+            .iter()
+            .find(|h| h.id == id)
+            .ok_or_else(|| "History item not found.".to_string())?;
+        let prepared = build_prepared_paste(entry, mode, "History".to_string());
+        if prepared.is_secret {
+            self.last_secret_clipboard_hash = prepared.secret_hash;
+        } else {
+            self.last_secret_clipboard_hash = None;
+        }
+        Ok(prepared)
     }
 
     pub fn toggle_lock_slot(&mut self, slot_index: usize) -> Result<bool, String> {
@@ -419,10 +541,74 @@ impl DeckStore {
         Ok(prepared)
     }
 
+    /// Immediately purge and zeroize every secret across slots, queue, history, and staged capture.
+    pub fn burn_all_secrets(&mut self) -> BurnReport {
+        let mut burned_slots = 0usize;
+        let mut burned_queue_items = 0usize;
+        let mut burned_history_items = 0usize;
+        let mut burned_staged = false;
+        let mut hashes = Vec::new();
+
+        for slot_opt in &mut self.slots {
+            if slot_opt.as_ref().is_some_and(|s| s.is_secret) {
+                if let Some(entry) = slot_opt.take() {
+                    hashes.push(sha256_bytes(entry.content.as_str()));
+                    burned_slots += 1;
+                }
+            }
+        }
+
+        let mut kept_queue = VecDeque::with_capacity(self.queue.len());
+        while let Some(entry) = self.queue.pop_front() {
+            if entry.is_secret {
+                hashes.push(sha256_bytes(entry.content.as_str()));
+                burned_queue_items += 1;
+            } else {
+                kept_queue.push_back(entry);
+            }
+        }
+        self.queue = kept_queue;
+
+        let mut kept_history = VecDeque::with_capacity(self.history.len());
+        while let Some(entry) = self.history.pop_front() {
+            if entry.is_secret {
+                hashes.push(sha256_bytes(entry.content.as_str()));
+                burned_history_items += 1;
+            } else {
+                kept_history.push_back(entry);
+            }
+        }
+        self.history = kept_history;
+
+        if self.staged.as_ref().is_some_and(|s| s.is_secret) {
+            if let Some(staged) = self.staged.take() {
+                if let Some(c) = staged.content {
+                    hashes.push(sha256_bytes(c.as_str()));
+                }
+                burned_staged = true;
+            }
+        }
+
+        if let Some(last) = self.last_secret_clipboard_hash.take() {
+            if !hashes.contains(&last) {
+                hashes.push(last);
+            }
+        }
+
+        BurnReport {
+            burned_slots,
+            burned_queue_items,
+            burned_history_items,
+            burned_staged,
+            should_clear_clipboard_hashes: hashes,
+        }
+    }
+
     /// Expire any secret entries whose wall-clock deadline has passed.
     pub fn expire_due(&mut self, now_ms: u64) -> BurnReport {
         let mut burned_slots = 0usize;
         let mut burned_queue_items = 0usize;
+        let mut burned_history_items = 0usize;
         let mut hashes = Vec::new();
 
         for slot_opt in &mut self.slots {
@@ -449,27 +635,34 @@ impl DeckStore {
         }
         self.queue = kept;
 
+        let mut kept_history = VecDeque::with_capacity(self.history.len());
+        while let Some(entry) = self.history.pop_front() {
+            if entry.expires_at_ms.is_some_and(|exp| exp <= now_ms) {
+                hashes.push(sha256_bytes(entry.content.as_str()));
+                burned_history_items += 1;
+            } else {
+                kept_history.push_back(entry);
+            }
+        }
+        self.history = kept_history;
+
         BurnReport {
             burned_slots,
             burned_queue_items,
+            burned_history_items,
+            burned_staged: false,
             should_clear_clipboard_hashes: hashes,
         }
     }
 
     pub fn next_expiry_ms(&self) -> Option<u64> {
-        let slot_min = self
-            .slots
+        self.slots
             .iter()
             .flatten()
             .filter_map(|s| s.expires_at_ms)
-            .min();
-        let queue_min = self.queue.iter().filter_map(|q| q.expires_at_ms).min();
-        match (slot_min, queue_min) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
+            .chain(self.queue.iter().filter_map(|q| q.expires_at_ms))
+            .chain(self.history.iter().filter_map(|h| h.expires_at_ms))
+            .min()
     }
 
     pub fn snapshot(&self) -> DeckSnapshot {
@@ -481,12 +674,15 @@ impl DeckStore {
             .collect();
 
         let queue: Vec<QueueItemView> = self.queue.iter().map(entry_to_queue_view).collect();
+        let history: Vec<QueueItemView> = self.history.iter().map(entry_to_queue_view).collect();
         let secret_count = self.slots.iter().flatten().filter(|s| s.is_secret).count()
-            + self.queue.iter().filter(|q| q.is_secret).count();
+            + self.queue.iter().filter(|q| q.is_secret).count()
+            + self.history.iter().filter(|h| h.is_secret).count();
 
         DeckSnapshot {
             slots,
             queue,
+            history,
             staged: self.staged.as_ref().map(staged_to_view),
             settings: self.settings.clone(),
             paste_capability: self.paste_capability.clone(),
@@ -508,6 +704,7 @@ impl DeckStore {
                     } else {
                         Some(PersistedEntry {
                             content: entry.content.to_string(),
+                            label: entry.label.clone(),
                             locked: entry.locked,
                             manual_override: entry.manual_override,
                             created_at_ms: entry.created_at_ms,
@@ -523,6 +720,20 @@ impl DeckStore {
             .filter(|entry| !entry.is_secret)
             .map(|entry| PersistedEntry {
                 content: entry.content.to_string(),
+                label: None,
+                locked: false,
+                manual_override: entry.manual_override,
+                created_at_ms: entry.created_at_ms,
+            })
+            .collect();
+
+        let history = self
+            .history
+            .iter()
+            .filter(|entry| !entry.is_secret)
+            .map(|entry| PersistedEntry {
+                content: entry.content.to_string(),
+                label: None,
                 locked: false,
                 manual_override: entry.manual_override,
                 created_at_ms: entry.created_at_ms,
@@ -530,9 +741,10 @@ impl DeckStore {
             .collect();
 
         PersistedDeck {
-            schema_version: 1,
+            schema_version: 2,
             slots,
             queue,
+            history,
         }
     }
 
@@ -542,6 +754,7 @@ impl DeckStore {
             if let Some(item) = item_opt {
                 if let Ok(entry) = self.make_entry(
                     item.content,
+                    item.label,
                     item.created_at_ms,
                     item.locked,
                     item.manual_override,
@@ -555,6 +768,7 @@ impl DeckStore {
         for item in deck.queue.into_iter().take(MAX_QUEUE_LEN) {
             if let Ok(entry) = self.make_entry(
                 item.content,
+                None,
                 item.created_at_ms,
                 false,
                 item.manual_override,
@@ -564,7 +778,29 @@ impl DeckStore {
                 }
             }
         }
+        for item in deck.history.into_iter().take(MAX_HISTORY_LEN) {
+            if let Ok(entry) = self.make_entry(
+                item.content,
+                None,
+                item.created_at_ms,
+                false,
+                item.manual_override,
+            ) {
+                if !entry.is_secret {
+                    self.history.push_back(entry);
+                }
+            }
+        }
     }
+}
+
+fn sanitize_label(label: Option<String>) -> Option<String> {
+    let trimmed = label?.trim().replace(['\n', '\r'], " ");
+    if trimmed.is_empty() {
+        return None;
+    }
+    let clamped: String = trimmed.chars().take(MAX_LABEL_CHARS).collect();
+    Some(clamped)
 }
 
 fn validate_slot_index(slot_index: usize) -> Result<(), String> {
@@ -604,6 +840,7 @@ fn entry_to_slot_view(index: usize, entry: &ClipEntry) -> SlotView {
         index,
         id: entry.id,
         preview: build_preview(&entry.content, entry.is_secret),
+        label: entry.label.clone(),
         kind: entry.kind,
         locked: entry.locked,
         is_secret: entry.is_secret,
@@ -695,7 +932,7 @@ mod tests {
         let slot = snap.slots[2].as_ref().unwrap();
         assert!(slot.is_secret);
         assert!(!slot.preview.contains("51ABCdef"));
-        assert_eq!(snap.secret_count, 1);
+        assert_eq!(snap.secret_count, 2); // slot + RAM-only history entry
 
         let preview = store.preview_slot_transform(2, TransformMode::Raw).unwrap();
         assert!(preview.redacted);
@@ -729,7 +966,7 @@ mod tests {
 
         let snap = store.snapshot();
         assert_eq!(snap.queue.len(), 3);
-        assert_eq!(snap.secret_count, 1);
+        assert_eq!(snap.secret_count, 2); // queue item + RAM-only history entry
         assert!(snap.queue[1].is_secret);
         assert!(!snap.queue[1].preview.contains("51ABCdef"));
 
@@ -741,7 +978,7 @@ mod tests {
     }
 
     #[test]
-    fn expire_due_burns_expired_slots_and_queue_items() {
+    fn expire_due_burns_expired_slots_queue_and_history_items() {
         let mut store = test_store();
         store.store_slot(0, fake_stripe_key(), 1_000).unwrap();
         store.enqueue_raw(fake_stripe_key(), 1_000).unwrap();
@@ -754,10 +991,12 @@ mod tests {
         let report = store.expire_due(301_000);
         assert_eq!(report.burned_slots, 1);
         assert_eq!(report.burned_queue_items, 1);
-        assert_eq!(report.should_clear_clipboard_hashes.len(), 2);
+        assert_eq!(report.burned_history_items, 1); // deduplicated in history
+        assert_eq!(report.should_clear_clipboard_hashes.len(), 3);
         assert!(store.snapshot().slots[0].is_none());
         assert!(store.snapshot().slots[1].is_some());
         assert!(store.snapshot().queue.is_empty());
+        assert_eq!(store.snapshot().history.len(), 1);
     }
 
     #[test]
@@ -776,7 +1015,7 @@ mod tests {
     }
 
     #[test]
-    fn persistence_excludes_all_secrets_from_slots_and_queue() {
+    fn persistence_excludes_all_secrets_from_slots_queue_and_history() {
         let mut store = test_store();
         store.store_slot(0, "safe json".to_string(), 1000).unwrap();
         store.store_slot(1, fake_stripe_key(), 1000).unwrap();
@@ -784,10 +1023,13 @@ mod tests {
         store.enqueue_raw(fake_stripe_key(), 1000).unwrap();
 
         let persisted = store.to_persisted_deck();
+        assert_eq!(persisted.schema_version, 2);
         assert!(persisted.slots[0].is_some());
         assert!(persisted.slots[1].is_none());
         assert_eq!(persisted.queue.len(), 1);
         assert_eq!(persisted.queue[0].content, "safe queued");
+        assert_eq!(persisted.history.len(), 2);
+        assert!(persisted.history.iter().all(|h| !h.content.contains("51ABCdef")));
     }
 
     #[test]
@@ -798,8 +1040,10 @@ mod tests {
         assert!(json.get("pasteCapability").is_some());
         assert!(json.get("secretCount").is_some());
         assert!(json.get("nextExpiryMs").is_some());
+        assert!(json.get("history").is_some());
         assert!(json["slots"][0].get("createdAtMs").is_some());
         assert!(json["slots"][0].get("isSecret").is_some());
+        assert!(json["slots"][0].get("label").is_some());
     }
 
     #[test]
@@ -839,5 +1083,60 @@ mod tests {
         assert_eq!(prep.transform_used, TransformMode::Raw);
         assert!(prep.transform_fallback.is_some());
         assert_eq!(prep.text.as_str(), "plain text");
+    }
+
+    #[test]
+    fn burn_all_secrets_clears_slots_queue_history_and_staged() {
+        let mut store = test_store();
+        let secret = fake_stripe_key();
+        store.store_slot(0, secret.clone(), 1000).unwrap();
+        store.store_slot(1, "keep me".to_string(), 1000).unwrap();
+        store.enqueue_raw(secret.clone(), 1000).unwrap();
+        store.stage_clipboard(Ok(secret), 1000);
+
+        let report = store.burn_all_secrets();
+        assert_eq!(report.burned_slots, 1);
+        assert_eq!(report.burned_queue_items, 1);
+        assert_eq!(report.burned_history_items, 1);
+        assert!(report.burned_staged);
+        assert_eq!(store.snapshot().secret_count, 0);
+        assert!(store.snapshot().slots[0].is_none());
+        assert!(store.snapshot().slots[1].is_some());
+        assert!(store.snapshot().queue.is_empty());
+        assert!(store.snapshot().staged.is_none());
+    }
+
+    #[test]
+    fn history_deduplicates_caps_pins_and_deletes() {
+        let mut store = test_store();
+        store.record_history("first".to_string(), 100);
+        store.record_history("second".to_string(), 200);
+        store.record_history("first".to_string(), 300);
+        assert_eq!(store.snapshot().history.len(), 2);
+        assert_eq!(store.snapshot().history[0].preview, "first");
+
+        let id = store.snapshot().history[0].id;
+        store.pin_history_to_slot(id, 4, 400).unwrap();
+        assert_eq!(store.snapshot().slots[4].as_ref().unwrap().preview, "first");
+        store.delete_history_item(id);
+        assert_eq!(store.snapshot().history.len(), 1);
+
+        for i in 0..MAX_HISTORY_LEN + 10 {
+            store.record_history(format!("entry-{i}"), 500 + i as u64);
+        }
+        assert_eq!(store.snapshot().history.len(), MAX_HISTORY_LEN);
+    }
+
+    #[test]
+    fn set_slot_label_sanitizes_and_clamps() {
+        let mut store = test_store();
+        store.store_slot(0, "https://api.example.com".to_string(), 1000).unwrap();
+        let saved = store
+            .set_slot_label(0, Some("  API\nEndpoint Very Long Name Here  ".to_string()))
+            .unwrap();
+        assert_eq!(saved.as_deref().unwrap().chars().count(), MAX_LABEL_CHARS);
+        assert!(!saved.as_deref().unwrap().contains('\n'));
+        assert!(store.set_slot_label(0, Some("   ".to_string())).unwrap().is_none());
+        assert!(store.set_slot_label(5, Some("Empty".to_string())).is_err());
     }
 }

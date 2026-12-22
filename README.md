@@ -43,24 +43,23 @@
 
 Most clipboard managers dump an endless chronological history you have to scroll through — or steal 15 colliding hotkeys (`Ctrl+1..9`). Built with **Tauri v2 (Rust + zero-framework Vanilla TypeScript/CSS)**, ClipChord gives developers four focused superpowers inside a tiny, local-first binary:
 
-1. **Dynamic Island + 3×3 Spatial Keycap Deck (`1`–`9`)**
+1. **Dynamic Island + 3×3 Customizable Keycap Deck (`1`–`9`)**
    - **Compact Pill:** Floats quietly at the top-center of your screen with a live 3×3 LED dot matrix mirroring occupied, locked, and secret slots, plus your Zipper queue counter and ticking secret countdown.
-   - **Activity Pulse:** Blooms into a brief toast pill confirming paste, stash, Zipper pop, or secret burn before retracting smoothly.
-   - **Expanded Switchboard:** Sculpted **Studio Carbon** and **Rams Ceramic** keycaps built for spatial muscle memory, lock toggles, and instant hover/focus previews.
-2. **Zipper Queue (FIFO Paste Tape)**
+   - **Inline Slot Labels:** Rename any occupied slot (`USER`, `QUERY`, `HOOK`, `DEPLOY`) directly on the keycap for instant recall — no memorizing bare slot numbers.
+   - **Expanded Switchboard:** Sculpted **Studio Carbon** and **Rams Ceramic** keycaps with lock toggles and hover/focus transform previews.
+2. **Searchable History + Universal Command Palette (`Ctrl/Cmd+K`)**
+   - Outgrown 9 slots? Open **History** to search recent copies, filter by `JSON` / `CODE` / `CMD` / `URL` / `EMAIL` / `SECRET`, paste directly, or pin back to a slot.
+   - Press **`Ctrl/Cmd+K`** inside the Island to fuzzy-search actions, all 10 transforms, slots, and history from the keyboard.
+3. **Zipper Queue (FIFO Paste Tape)**
    - Queue multi-field values (`client_id`, `client_secret`, `redirect_uri`) with `Shift+Q` and pop-paste them sequentially with `Q` — or headlessly anywhere via **`Ctrl+Alt+Q`**.
-3. **5-Mode Hardware Transform Dial (`Tab`)**
-   - **`RAW`** — Verbatim original snippet.
-   - **`TS`** — JSON object/array → TypeScript interfaces (merges heterogeneous arrays, marks optional `?` keys, quotes non-identifiers, guards nesting depth).
-   - **`ENV`** — JSON object or `key: value` / `key=value` lines → flattened, safely escaped `.env` pairs.
-   - **`1-LINE`** — Minifies JSON or joins multiline shell `\` continuations into one line.
-   - **`CASE`** — Token-wise `snake_case` ↔ `camelCase` conversion (handles acronyms like `getUserID` and preserves quotes/URLs).
-   - Resets to `RAW` every time the Island opens to prevent accidental transformed pastes.
-4. **Secret Auto-Burn Shield (RAM-Only)**
-   - High-precision detection (Stripe, OpenAI, Anthropic, GitHub, AWS, Slack, npm, JWT, PEM, Auth headers, credentialed DB URLs, sensitive env keys) with zero noisy entropy guessing.
-   - Protects **both** keycap slots **and** Zipper Queue items.
-   - Stored strictly in `Zeroizing<String>` RAM — excluded from `deck.json`, masked in IPC previews, un-lockable against expiry, and cleared from the OS clipboard via SHA-256 match after paste or TTL expiry.
-   - Manual **Shield / Mark Safe** toggle on every keycap.
+4. **10-Mode Developer Transform Registry (`Tab` + `+5`)**
+   - **Primary Dial:** `RAW` · `TS` (JSON → TypeScript) · `ENV` (JSON/pairs → escaped `.env`) · `1-LINE` (JSON minify / shell join) · `CASE` (`snake_case` ↔ `camelCase`).
+   - **Extended (`+5` / `⌘K`):** `FMT` (JSON validate & format) · `ZOD` (JSON → Zod schema) · `YAML` (JSON → YAML) · `B64` (auto Base64) · `URL` (auto percent-encode/decode).
+   - Resets to `RAW` every time the Island opens to prevent accidental transformed pastes. See [docs/transformation-engine.md](docs/transformation-engine.md).
+5. **Secret Auto-Burn Shield (Best-Effort RAM-Only)**
+   - High-precision detection (Stripe, OpenAI, Anthropic, GitHub, AWS, Slack, npm, JWT, PEM, Auth headers, credentialed DB URLs, sensitive env keys) across **slots, Zipper Queue, and History**.
+   - Wrapped in `Zeroizing<String>`, excluded from `deck.json`, masked across IPC previews, un-lockable against expiry, and cleared from the OS clipboard via SHA-256 match after paste, TTL expiry, or **Burn All Secrets** (tray / palette / settings).
+   - ClipChord does not claim guaranteed OS-level memory erasure (see [SECURITY.md](SECURITY.md)).
 
 ---
 
@@ -77,10 +76,11 @@ Most clipboard managers dump an endless chronological history you have to scroll
 | --- | --- |
 | `1`–`9` *(or Numpad)* | Paste slot (applying active Transform Dial) |
 | `Shift+1`–`9` or `S` → `1`–`9` | Stash current staged clipboard snapshot into slot |
+| `Ctrl/Cmd+K` | Open Universal Command Palette |
 | `Q` / `Shift+Q` | Pop Zipper head / Enqueue staged clipboard |
-| `Tab` / `Shift+Tab` | Cycle Transform Dial (`RAW` → `TS` → `ENV` → `1-LINE` → `CASE`) |
+| `Tab` / `Shift+Tab` | Cycle Transform Dial (includes extended modes when `+5` is open) |
 | Arrows + `Enter` | Navigate and trigger keycaps |
-| `Esc` | Exit Settings → Cancel Stash → Collapse to Compact Pill |
+| `Esc` | Exit edit/modal → Cancel Stash → Collapse to Compact Pill |
 
 ---
 
@@ -98,7 +98,7 @@ Most clipboard managers dump an endless chronological history you have to scroll
 ## Quick Start
 
 ### 1. Preview the Interactive UI in Any Browser
-No Rust build required to try the Dynamic Island and live paste sandbox:
+No Rust build required to try the Dynamic Island, History, Command Palette, and live paste sandbox:
 ```bash
 git clone https://github.com/namya07/clipchord.git
 cd clipchord
@@ -127,12 +127,18 @@ cd src-tauri && cargo test --all-targets && cargo clippy --all-targets -- -D war
 
 ---
 
-## Architecture
+## Architecture & Docs
+
+- [docs/architecture.md](docs/architecture.md) — System diagram & layer boundaries
+- [docs/transformation-engine.md](docs/transformation-engine.md) — All 10 transforms & how to add more
+- [docs/designs/clipchord-design.md](docs/designs/clipchord-design.md) — Living EGM architecture spec
 
 ```text
 clipchord/
 ├── docs/
 │   ├── assets/                   # README screenshots
+│   ├── architecture.md           # High-level diagram & layer overview
+│   ├── transformation-engine.md  # 10-mode transform registry reference
 │   └── designs/
 │       └── clipchord-design.md   # Living EGM architecture specification
 ├── scripts/
@@ -141,17 +147,17 @@ clipchord/
 │   ├── types.ts                  # 1:1 camelCase wire DTOs
 │   ├── bridge.ts                 # Tauri v2 IPC + browser preview engine
 │   ├── playground.ts             # Browser-only interactive sandbox
-│   ├── styles.css                # Spring morph engine & Matte Obsidian / Ceramic Daylight themes
-│   └── main.ts                   # Controller, focus guards & burn countdown ticker
+│   ├── styles.css                # Spring morph engine & Studio Carbon / Rams Ceramic themes
+│   └── main.ts                   # Switchboard, History, Command Palette & burn ticker
 └── src-tauri/
     ├── capabilities/default.json # Least-privilege WebView ACL (no JS clipboard/shortcut perms)
     └── src/
-        ├── core/                 # Pure, headless-testable Rust engine (30 unit tests)
+        ├── core/                 # Pure, headless-testable Rust engine (39 unit tests)
         │   ├── models.rs         # Zeroizing<String> ClipEntry & camelCase DTOs
-        │   ├── secrets.rs        # High-precision regex detector, masking & SHA-256
-        │   ├── transforms.rs     # Deterministic RAW / TS / ENV / 1-LINE / CASE engine
-        │   ├── store.rs          # 9-slot deck, Zipper FIFO, atomic staging & TTL burn
-        │   └── persistence.rs    # Atomic 0o600 JSON persistence (secrets strictly excluded)
+        │   ├── secrets.rs        # High-precision regex detector, Email/Cmd & SHA-256
+        │   ├── transforms.rs     # 10-mode transform registry & pure-Rust implementations
+        │   ├── store.rs          # 9-slot deck, Zipper FIFO, History, labels & burn-all
+        │   └── persistence.rs    # Atomic 0o600 JSON persistence (schema v2, secrets excluded)
         ├── platform/paste.rs     # Windows / macOS / Linux X11 / Wayland paste engine
         └── lib.rs                # Tauri shell, tray, single-instance CLI & expiry watcher
 ```
@@ -160,7 +166,7 @@ clipchord/
 
 ## Security, Contributing & License
 
-- **Privacy & Threat Model:** Zero network calls, zero cloud sync, zero telemetry. See [SECURITY.md](SECURITY.md) for the full threat model and vulnerability disclosure process.
+- **Privacy & Threat Model:** Zero network calls, zero cloud sync, zero telemetry. See [SECURITY.md](SECURITY.md) for the honest threat model, limitations, and vulnerability disclosure process.
 - **Contributing:** PRs and feature ideas are welcome — read [CONTRIBUTING.md](CONTRIBUTING.md) and our [EGM design spec](docs/designs/clipchord-design.md).
 - **Changelog:** Track releases in [CHANGELOG.md](CHANGELOG.md).
 - **License:** [MIT](LICENSE) © ClipChord Contributors

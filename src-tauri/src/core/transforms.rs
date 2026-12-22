@@ -2,9 +2,75 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
-use super::models::{TransformMode, TransformResult};
+use super::models::{TransformMeta, TransformMode, TransformResult};
 
 const MAX_TS_DEPTH: usize = 8;
+
+/// Modular transform registry metadata (5 primary dial modes + 5 extended modes).
+pub fn transform_registry() -> Vec<TransformMeta> {
+    vec![
+        TransformMeta {
+            mode: TransformMode::Raw,
+            label: "RAW".to_string(),
+            description: "Paste original content verbatim".to_string(),
+            primary: true,
+        },
+        TransformMeta {
+            mode: TransformMode::Ts,
+            label: "TS".to_string(),
+            description: "Convert JSON object or array to TypeScript interfaces".to_string(),
+            primary: true,
+        },
+        TransformMeta {
+            mode: TransformMode::Env,
+            label: "ENV".to_string(),
+            description: "Flatten JSON or key/value lines into safe .env format".to_string(),
+            primary: true,
+        },
+        TransformMeta {
+            mode: TransformMode::OneLine,
+            label: "1-LINE".to_string(),
+            description: "Minify JSON or collapse multiline shell continuations".to_string(),
+            primary: true,
+        },
+        TransformMeta {
+            mode: TransformMode::Case,
+            label: "CASE".to_string(),
+            description: "Toggle snake_case and camelCase identifier tokens".to_string(),
+            primary: true,
+        },
+        TransformMeta {
+            mode: TransformMode::Fmt,
+            label: "FMT".to_string(),
+            description: "Validate and pretty-print JSON".to_string(),
+            primary: false,
+        },
+        TransformMeta {
+            mode: TransformMode::Zod,
+            label: "ZOD".to_string(),
+            description: "Generate a Zod schema from JSON".to_string(),
+            primary: false,
+        },
+        TransformMeta {
+            mode: TransformMode::Yaml,
+            label: "YAML".to_string(),
+            description: "Convert JSON into clean YAML".to_string(),
+            primary: false,
+        },
+        TransformMeta {
+            mode: TransformMode::B64,
+            label: "B64".to_string(),
+            description: "Auto encode or decode UTF-8 Base64".to_string(),
+            primary: false,
+        },
+        TransformMeta {
+            mode: TransformMode::Url,
+            label: "URL".to_string(),
+            description: "Auto percent-encode or decode URLs/components".to_string(),
+            primary: false,
+        },
+    ]
+}
 
 /// Apply a deterministic transform to `input`.
 ///
@@ -24,6 +90,11 @@ pub fn apply_transform(input: &str, mode: TransformMode) -> TransformResult {
         TransformMode::Env => transform_to_env(input),
         TransformMode::OneLine => transform_to_one_line(input),
         TransformMode::Case => transform_case_tokens(input),
+        TransformMode::Fmt => transform_json_format(input),
+        TransformMode::Zod => transform_json_to_zod(input),
+        TransformMode::Yaml => transform_json_to_yaml(input),
+        TransformMode::B64 => transform_base64_auto(input),
+        TransformMode::Url => transform_url_auto(input),
     }
 }
 
@@ -656,6 +727,472 @@ fn transform_case_tokens(input: &str) -> TransformResult {
     }
 }
 
+// ---------------------------------------------------------------------------
+// FMT: Validate and pretty-print JSON
+// ---------------------------------------------------------------------------
+
+fn transform_json_format(input: &str) -> TransformResult {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return fail(TransformMode::Fmt, "Input is empty; expected valid JSON.");
+    }
+    match serde_json::from_str::<Value>(trimmed) {
+        Ok(val) => match serde_json::to_string_pretty(&val) {
+            Ok(formatted) => TransformResult {
+                mode: TransformMode::Fmt,
+                output: formatted,
+                applied: true,
+                redacted: false,
+                fallback_reason: None,
+                warning: None,
+            },
+            Err(e) => fail(TransformMode::Fmt, format!("Failed to format JSON: {e}")),
+        },
+        Err(e) => fail(TransformMode::Fmt, format!("Invalid JSON: {e}")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ZOD: JSON -> Zod schema
+// ---------------------------------------------------------------------------
+
+fn zod_expr_for_values(values: &[&Value], depth: usize) -> String {
+    if values.is_empty() || depth > MAX_TS_DEPTH {
+        return "z.unknown()".to_string();
+    }
+    let mut types: Vec<String> = Vec::new();
+    let mut objects: Vec<&Map<String, Value>> = Vec::new();
+    let mut arrays: Vec<&Value> = Vec::new();
+    let mut has_empty_array = false;
+
+    for v in values {
+        match v {
+            Value::Null => push_unique(&mut types, "z.null()".to_string()),
+            Value::Bool(_) => push_unique(&mut types, "z.boolean()".to_string()),
+            Value::Number(_) => push_unique(&mut types, "z.number()".to_string()),
+            Value::String(_) => push_unique(&mut types, "z.string()".to_string()),
+            Value::Object(map) => objects.push(map),
+            Value::Array(items) => {
+                if items.is_empty() {
+                    has_empty_array = true;
+                } else {
+                    arrays.extend(items.iter());
+                }
+            }
+        }
+    }
+
+    if !objects.is_empty() {
+        push_unique(&mut types, zod_object(&objects, depth + 1));
+    }
+    if !arrays.is_empty() {
+        let inner = zod_expr_for_values(&arrays, depth + 1);
+        push_unique(&mut types, format!("z.array({inner})"));
+    } else if has_empty_array {
+        push_unique(&mut types, "z.array(z.unknown())".to_string());
+    }
+
+    match types.len() {
+        0 => "z.unknown()".to_string(),
+        1 => types.remove(0),
+        _ => format!("z.union([{}])", types.join(", ")),
+    }
+}
+
+fn zod_object(objects: &[&Map<String, Value>], depth: usize) -> String {
+    let total = objects.len();
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut vals_by_key: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
+    for obj in objects {
+        for (k, v) in *obj {
+            *counts.entry(k.clone()).or_insert(0) += 1;
+            vals_by_key.entry(k.clone()).or_default().push(v);
+        }
+    }
+    if counts.is_empty() {
+        return "z.object({})".to_string();
+    }
+    let indent = "  ".repeat(depth);
+    let close_indent = "  ".repeat(depth.saturating_sub(1));
+    let mut lines = Vec::with_capacity(counts.len());
+    for (k, vals) in vals_by_key {
+        let mut expr = zod_expr_for_values(&vals, depth);
+        if counts.get(&k).copied().unwrap_or(0) < total {
+            expr.push_str(".optional()");
+        }
+        lines.push(format!("{indent}{}: {expr},", format_ts_prop_key(&k)));
+    }
+    format!("z.object({{\n{}\n{close_indent}}})", lines.join("\n"))
+}
+
+fn transform_json_to_zod(input: &str) -> TransformResult {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return fail(TransformMode::Zod, "Input is empty; expected a JSON object or array.");
+    }
+    let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+        return fail(TransformMode::Zod, "Input is not valid JSON.");
+    };
+    let schema = match val {
+        Value::Object(map) => zod_object(&[&map], 1),
+        Value::Array(items) => {
+            if items.is_empty() {
+                "z.array(z.unknown())".to_string()
+            } else {
+                let refs: Vec<&Value> = items.iter().collect();
+                format!("z.array({})", zod_expr_for_values(&refs, 1))
+            }
+        }
+        _ => {
+            return fail(
+                TransformMode::Zod,
+                "Root JSON must be an object or array to generate a Zod schema.",
+            );
+        }
+    };
+    TransformResult {
+        mode: TransformMode::Zod,
+        output: format!("import {{ z }} from \"zod\";\n\nexport const RootSchema = {schema};"),
+        applied: true,
+        redacted: false,
+        fallback_reason: None,
+        warning: None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// YAML: JSON -> Clean YAML
+// ---------------------------------------------------------------------------
+
+fn yaml_quote_if_needed(s: &str) -> String {
+    let reserved = matches!(
+        s.to_ascii_lowercase().as_str(),
+        "true" | "false" | "null" | "yes" | "no" | "on" | "off" | "~" | ""
+    );
+    let looks_numeric = s.parse::<f64>().is_ok();
+    let special = s.contains('\n')
+        || s.contains(':')
+        || s.contains('#')
+        || s.contains('"')
+        || s.contains('\'')
+        || s.starts_with(' ')
+        || s.ends_with(' ')
+        || s.starts_with(['-', '[', '{', '*', '&', '!', '%', '@', '`', '>', '|']);
+    if reserved || looks_numeric || special {
+        let escaped = s
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\r', "")
+            .replace('\n', "\\n");
+        format!("\"{escaped}\"")
+    } else {
+        s.to_string()
+    }
+}
+
+fn yaml_key(k: &str) -> String {
+    if k.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        && !k.is_empty()
+    {
+        k.to_string()
+    } else {
+        yaml_quote_if_needed(k)
+    }
+}
+
+fn emit_yaml(val: &Value, indent: usize, out: &mut String) {
+    let pad = "  ".repeat(indent);
+    match val {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => out.push_str(&n.to_string()),
+        Value::String(s) => out.push_str(&yaml_quote_if_needed(s)),
+        Value::Array(items) => {
+            if items.is_empty() {
+                out.push_str("[]");
+                return;
+            }
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push('\n');
+                }
+                out.push_str(&pad);
+                out.push('-');
+                match item {
+                    Value::Object(map) if !map.is_empty() => {
+                        let mut first = true;
+                        for (k, v) in map {
+                            if first {
+                                out.push(' ');
+                                first = false;
+                            } else {
+                                out.push('\n');
+                                out.push_str(&pad);
+                                out.push_str("  ");
+                            }
+                            out.push_str(&yaml_key(k));
+                            out.push(':');
+                            match v {
+                                Value::Object(m) if !m.is_empty() => {
+                                    out.push('\n');
+                                    emit_yaml(v, indent + 2, out);
+                                }
+                                Value::Array(a) if !a.is_empty() => {
+                                    out.push('\n');
+                                    emit_yaml(v, indent + 2, out);
+                                }
+                                _ => {
+                                    out.push(' ');
+                                    emit_yaml(v, indent + 2, out);
+                                }
+                            }
+                        }
+                    }
+                    Value::Array(a) if !a.is_empty() => {
+                        out.push('\n');
+                        emit_yaml(item, indent + 1, out);
+                    }
+                    _ => {
+                        out.push(' ');
+                        emit_yaml(item, indent + 1, out);
+                    }
+                }
+            }
+        }
+        Value::Object(map) => {
+            if map.is_empty() {
+                out.push_str("{}");
+                return;
+            }
+            for (idx, (k, v)) in map.iter().enumerate() {
+                if idx > 0 {
+                    out.push('\n');
+                }
+                out.push_str(&pad);
+                out.push_str(&yaml_key(k));
+                out.push(':');
+                match v {
+                    Value::Object(m) if !m.is_empty() => {
+                        out.push('\n');
+                        emit_yaml(v, indent + 1, out);
+                    }
+                    Value::Array(a) if !a.is_empty() => {
+                        out.push('\n');
+                        emit_yaml(v, indent + 1, out);
+                    }
+                    _ => {
+                        out.push(' ');
+                        emit_yaml(v, indent + 1, out);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn transform_json_to_yaml(input: &str) -> TransformResult {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return fail(TransformMode::Yaml, "Input is empty; expected valid JSON.");
+    }
+    let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+        return fail(TransformMode::Yaml, "Input is not valid JSON.");
+    };
+    let mut out = String::new();
+    emit_yaml(&val, 0, &mut out);
+    TransformResult {
+        mode: TransformMode::Yaml,
+        output: out,
+        applied: true,
+        redacted: false,
+        fallback_reason: None,
+        warning: None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// B64: Pure-Rust Base64 encode / decode (auto-detects valid Base64)
+// ---------------------------------------------------------------------------
+
+const B64_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn b64_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(B64_ALPHABET[((n >> 18) & 0x3f) as usize] as char);
+        out.push(B64_ALPHABET[((n >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            B64_ALPHABET[((n >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64_ALPHABET[(n & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn b64_val(b: u8) -> Option<u32> {
+    match b {
+        b'A'..=b'Z' => Some((b - b'A') as u32),
+        b'a'..=b'z' => Some((b - b'a' + 26) as u32),
+        b'0'..=b'9' => Some((b - b'0' + 52) as u32),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+fn b64_decode_strict(s: &str) -> Option<Vec<u8>> {
+    let bytes = s.as_bytes();
+    if bytes.len() < 4 || !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    let last_idx = bytes.len() / 4 - 1;
+    for (i, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        let a = b64_val(chunk[0])?;
+        let b = b64_val(chunk[1])?;
+        let pad_c = chunk[2] == b'=';
+        let pad_d = chunk[3] == b'=';
+        if (pad_c || pad_d) && i != last_idx {
+            return None;
+        }
+        if pad_c && !pad_d {
+            return None;
+        }
+        let c = if pad_c { 0 } else { b64_val(chunk[2])? };
+        let d = if pad_d { 0 } else { b64_val(chunk[3])? };
+        let n = (a << 18) | (b << 12) | (c << 6) | d;
+        out.push(((n >> 16) & 0xff) as u8);
+        if !pad_c {
+            out.push(((n >> 8) & 0xff) as u8);
+        }
+        if !pad_d {
+            out.push((n & 0xff) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn transform_base64_auto(input: &str) -> TransformResult {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return fail(TransformMode::B64, "Input is empty.");
+    }
+    if let Some(decoded) = b64_decode_strict(trimmed) {
+        if let Ok(text) = String::from_utf8(decoded) {
+            if !text.is_empty()
+                && text
+                    .chars()
+                    .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+            {
+                return TransformResult {
+                    mode: TransformMode::B64,
+                    output: text,
+                    applied: true,
+                    redacted: false,
+                    fallback_reason: None,
+                    warning: Some("Decoded from Base64.".to_string()),
+                };
+            }
+        }
+    }
+    TransformResult {
+        mode: TransformMode::B64,
+        output: b64_encode(input.as_bytes()),
+        applied: true,
+        redacted: false,
+        fallback_reason: None,
+        warning: Some("Encoded to Base64.".to_string()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// URL: Percent encode / decode (auto-detects %XX escapes)
+// ---------------------------------------------------------------------------
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn url_decode(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = hex_val(bytes[i + 1])?;
+            let lo = hex_val(bytes[i + 2])?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn url_encode(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len() + 8);
+    for &b in input.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    out
+}
+
+fn transform_url_auto(input: &str) -> TransformResult {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return fail(TransformMode::Url, "Input is empty.");
+    }
+    if trimmed.contains('%') {
+        if let Some(decoded) = url_decode(trimmed) {
+            return TransformResult {
+                mode: TransformMode::Url,
+                output: decoded,
+                applied: true,
+                redacted: false,
+                fallback_reason: None,
+                warning: Some("URL-decoded.".to_string()),
+            };
+        }
+    }
+    TransformResult {
+        mode: TransformMode::Url,
+        output: url_encode(trimmed),
+        applied: true,
+        redacted: false,
+        fallback_reason: None,
+        warning: Some("URL-encoded.".to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -765,5 +1302,67 @@ mod tests {
         let res = apply_transform("https://example.com/my_path/getUserID", TransformMode::Case);
         assert!(!res.applied);
         assert_eq!(res.output, "https://example.com/my_path/getUserID");
+    }
+
+    #[test]
+    fn registry_exposes_five_primary_and_five_extended_transforms() {
+        let reg = transform_registry();
+        assert_eq!(reg.len(), 10);
+        assert_eq!(reg.iter().filter(|m| m.primary).count(), 5);
+    }
+
+    #[test]
+    fn fmt_pretty_prints_and_rejects_invalid_json() {
+        let res = apply_transform(r#"{"a":1,"b":[2,3]}"#, TransformMode::Fmt);
+        assert!(res.applied);
+        assert!(res.output.contains("\n  \"a\": 1"));
+
+        let bad = apply_transform("{oops", TransformMode::Fmt);
+        assert!(!bad.applied);
+        assert!(bad.fallback_reason.is_some());
+    }
+
+    #[test]
+    fn zod_generates_nested_and_optional_schemas() {
+        let input = r#"[{"id": 1, "meta": {"ok": true}}, {"id": 2, "note": "hi"}]"#;
+        let res = apply_transform(input, TransformMode::Zod);
+        assert!(res.applied);
+        assert!(res.output.contains("export const RootSchema = z.array(z.object({"));
+        assert!(res.output.contains("id: z.number(),"));
+        assert!(res.output.contains("meta: z.object({"));
+        assert!(res.output.contains("note: z.string().optional(),"));
+    }
+
+    #[test]
+    fn yaml_converts_nested_json_with_quoting() {
+        let input = r#"{"name": "clipchord", "flag": "true", "db": {"port": 5432}, "tags": ["a", "b"]}"#;
+        let res = apply_transform(input, TransformMode::Yaml);
+        assert!(res.applied);
+        assert!(res.output.contains("name: clipchord"));
+        assert!(res.output.contains("flag: \"true\""));
+        assert!(res.output.contains("db:\n  port: 5432"));
+        assert!(res.output.contains("tags:\n  - a\n  - b"));
+    }
+
+    #[test]
+    fn b64_roundtrips_encode_and_decode() {
+        let enc = apply_transform("hello clipchord!", TransformMode::B64);
+        assert!(enc.applied);
+        assert_eq!(enc.output, "aGVsbG8gY2xpcGNob3JkIQ==");
+
+        let dec = apply_transform(&enc.output, TransformMode::B64);
+        assert!(dec.applied);
+        assert_eq!(dec.output, "hello clipchord!");
+    }
+
+    #[test]
+    fn url_encodes_and_decodes_components() {
+        let enc = apply_transform("hello world?a=1&b=2", TransformMode::Url);
+        assert!(enc.applied);
+        assert_eq!(enc.output, "hello%20world%3Fa%3D1%26b%3D2");
+
+        let dec = apply_transform(&enc.output, TransformMode::Url);
+        assert!(dec.applied);
+        assert_eq!(dec.output, "hello world?a=1&b=2");
     }
 }

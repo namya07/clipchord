@@ -136,7 +136,7 @@ pub fn build_preview(raw: &str, is_secret: bool) -> String {
     out
 }
 
-/// Classify content with precedence: `Secret > Json > Url > Code > Text`.
+/// Classify content with precedence: `Secret > Json > Url > Email > Cmd > Code > Text`.
 pub fn classify_content(raw: &str, is_secret: bool) -> ContentKind {
     if is_secret {
         return ContentKind::Secret;
@@ -163,11 +163,71 @@ pub fn classify_content(raw: &str, is_secret: bool) -> ContentKind {
         return ContentKind::Url;
     }
 
+    if looks_like_email(trimmed) {
+        return ContentKind::Email;
+    }
+
+    if looks_like_cmd(trimmed) {
+        return ContentKind::Cmd;
+    }
+
     if looks_like_code(trimmed) {
         return ContentKind::Code;
     }
 
     ContentKind::Text
+}
+
+fn looks_like_email(text: &str) -> bool {
+    if text.contains('\n') || text.contains(' ') {
+        return false;
+    }
+    let Some((local, domain)) = text.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && !domain.is_empty()
+        && !domain.contains('@')
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+}
+
+fn looks_like_cmd(text: &str) -> bool {
+    let first = text.lines().next().unwrap_or("").trim();
+    let prefixes = [
+        "$ ",
+        "git ",
+        "npm ",
+        "npx ",
+        "pnpm ",
+        "yarn ",
+        "cargo ",
+        "docker ",
+        "docker-compose ",
+        "kubectl ",
+        "curl ",
+        "wget ",
+        "ssh ",
+        "scp ",
+        "pip ",
+        "pip3 ",
+        "python ",
+        "python3 ",
+        "node ",
+        "go ",
+        "brew ",
+        "apt ",
+        "apt-get ",
+        "sudo ",
+        "make ",
+        "ls ",
+        "cd ",
+        "grep ",
+        "rg ",
+        "chmod ",
+    ];
+    prefixes.iter().any(|p| first.starts_with(p))
 }
 
 fn looks_like_code(text: &str) -> bool {
@@ -187,9 +247,6 @@ fn looks_like_code(text: &str) -> bool {
         "class ",
         "interface ",
         "type ",
-        "curl ",
-        "docker ",
-        "git ",
         "=>",
         "===",
         "->",
@@ -281,6 +338,14 @@ mod tests {
         assert_eq!(
             classify_content("https://github.com/clipchord/clipchord", false),
             ContentKind::Url
+        );
+        assert_eq!(
+            classify_content("dev@clipchord.dev", false),
+            ContentKind::Email
+        );
+        assert_eq!(
+            classify_content("docker compose up -d", false),
+            ContentKind::Cmd
         );
         assert_eq!(
             classify_content("SELECT user_id FROM accounts;", false),
