@@ -1,0 +1,38 @@
+name: macOS Check (Manual & Weekly)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"
+
+jobs:
+  macos:
+    name: Compile, Test & Clippy (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend assets for Tauri
+        run: npm run build
+
+      - name: Run Rust unit tests & clippy
+        working-directory: src-tauri
+        run: |
+          cargo test --all-targets
+          cargo clippy --all-targets -- -D warnings

@@ -23,6 +23,8 @@ export function createTauriBridge(): ClipChordBridge {
       invoke<DeckSnapshot>("set_slot_label", { slotIndex, label }),
     pasteSlot: (slotIndex, transform) =>
       invoke<PasteOutcome>("paste_slot", { slotIndex, transform }),
+    copySlotTransformed: (slotIndex, transform) =>
+      invoke<PasteOutcome>("copy_slot_transformed", { slotIndex, transform }),
     popZipper: (transform) => invoke<PasteOutcome>("pop_zipper", { transform }),
     previewSlotTransform: (slotIndex, transform) =>
       invoke<TransformResult>("preview_slot_transform", { slotIndex, transform }),
@@ -43,6 +45,7 @@ export function createTauriBridge(): ClipChordBridge {
     exportDeckJson: () => invoke<string>("export_deck_json"),
     importDeckJson: (json) => invoke<DeckSnapshot>("import_deck_json", { json }),
     updateSettings: (settings) => invoke<DeckSnapshot>("update_settings", { settings }),
+    setWindowMode: (mode) => invoke<void>("set_window_mode", { mode }),
     collapseIsland: () => invoke<void>("collapse_island"),
     hideHud: () => invoke<void>("hide_hud"),
     onHudMode: (cb) => listen<HudModeEvent>("clipchord://hud-mode", (e) => cb(e.payload)),

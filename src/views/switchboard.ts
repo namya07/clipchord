@@ -200,6 +200,7 @@ export function renderExpandedLayer(snap: DeckSnapshot, ui: SwitchboardViewState
       <div class="inspector">
         <span class="inspector-tag" data-inspector-tag>S${ui.focusedSlot + 1} · ${ui.activeTransform}</span>
         <span class="inspector-code" data-inspector-code>Hover or select a keycap to inspect transform output.</span>
+        <button type="button" class="mini-action" data-action="copy-inspector" data-inspector-copy title="Copy transformed output without pasting" aria-label="Copy transformed output">Copy</button>
       </div>
 
       <div class="zipper-strip">

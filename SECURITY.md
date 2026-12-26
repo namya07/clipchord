@@ -9,6 +9,7 @@ ClipChord is a **local-first, strictly offline, zero-telemetry** desktop utility
 - **Secret handling (best-effort RAM-only)**: Secret entries (detected or manually shielded) are wrapped in `zeroize::Zeroizing<String>`, excluded from `deck.json` and JSON exports/imports, masked across IPC previews, un-lockable past expiry, and cleared from the OS clipboard via SHA-256 match after paste or TTL expiration.
 - **Emergency Clear ("Burn All Secrets")**: Available from the System Tray, Settings panel, History view, and Command Palette (`Ctrl/Cmd+K`) to immediately clear all active secrets from slots, queue, history, staged capture, and matching OS clipboard contents.
 - **Least-privilege WebView**: `src-tauri/capabilities/default.json` does not grant JavaScript direct clipboard or global-shortcut permissions.
+- **Toggleable background clipboard watcher with self-write guard**: The optional Rust poller (`watchClipboard`, on by default, toggleable in Settings) skips payloads larger than `MAX_PAYLOAD_BYTES`, ignores SHA-256 hashes written by ClipChord itself, immediately classifies secrets into RAM-only `Zeroizing<String>` history with TTL burn timers, and never writes secret values to disk.
 - **Observable, atomic local storage**: Non-secret persistence files (`deck.json`, `settings.json`) are written to unique PID+sequence temp files, synced (`fsync` on file and parent directory on Unix), given `0o600` permissions inside a `0o700` directory, and atomically renamed. Write failures and corrupt-file recoveries are surfaced visibly inside the UI with a **Retry** banner instead of failing silently.
 
 ## Secret Data Lifecycle & Copy Map
@@ -16,9 +17,9 @@ ClipChord is a **local-first, strictly offline, zero-telemetry** desktop utility
 | Location | Format & Lifetime | Mitigation |
 | --- | --- | --- |
 | `DeckStore` (slots / queue / history / staged) | `zeroize::Zeroizing<String>` in RAM until TTL expiry, clear, or Burn All | Zeroized on drop; never locked against expiry; excluded from `deck.json` & exports |
-| Transform execution buffer | Short-lived Rust `String` during `preview_slot_transform` or paste | Secret previews return redacted placeholders only; plaintext never crosses IPC |
+| Transform execution buffer | Short-lived Rust `String` during `preview_slot_transform`, `copy_slot_transformed`, or paste | Secret previews return redacted placeholders only; plaintext never crosses IPC |
 | WebView DOM / IPC previews | Masked hint (`sk_••••9f2a`) or `••••••••••••••••` (Zero-Leak mode) | No raw secret value enters JavaScript memory |
-| OS clipboard | Plaintext only when user explicitly pastes a secret | SHA-256 matched wipe after 1.5s (auto-paste) or 25s (copy-only), or on Burn All |
+| OS clipboard | Plaintext only when user explicitly copies/pastes a secret (or copied externally) | SHA-256 matched wipe after 1.5s (auto-paste) or 25s (copy-only), or on Burn All; watcher skips self-written hashes |
 | Disk (`deck.json`, exports) | Never written | Filtered before serialization and defensively re-checked on load/import |
 
 ### Explicit Limitations (Please Read)
@@ -30,9 +31,10 @@ ClipChord is a **local-first, strictly offline, zero-telemetry** desktop utility
 
 | Version | Supported |
 | --- | --- |
-| `0.3.x` | Yes |
-| `0.2.x` | Security fixes only (upgrade to `0.3.x`) |
-| `0.1.x` | End of life (upgrade to `0.3.x`) |
+| `0.4.x` | Yes |
+| `0.3.x` | Security fixes only (upgrade to `0.4.x`) |
+| `0.2.x` | End of life (upgrade to `0.4.x`) |
+| `0.1.x` | End of life (upgrade to `0.4.x`) |
 
 ## Reporting a Vulnerability
 

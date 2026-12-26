@@ -95,6 +95,10 @@ pub enum ThemeMode {
     Light,
 }
 
+fn default_watch_clipboard() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -108,6 +112,8 @@ pub struct AppSettings {
     pub strict_secret_mask: bool,
     #[serde(default)]
     pub reduced_motion: bool,
+    #[serde(default = "default_watch_clipboard")]
+    pub watch_clipboard: bool,
 }
 
 impl Default for AppSettings {
@@ -121,6 +127,7 @@ impl Default for AppSettings {
             theme: ThemeMode::Dark,
             strict_secret_mask: false,
             reduced_motion: false,
+            watch_clipboard: true,
         }
     }
 }

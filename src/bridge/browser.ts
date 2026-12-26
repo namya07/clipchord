@@ -73,6 +73,7 @@ export function createBrowserBridge(opts?: { enableTimer?: boolean }): ClipChord
     theme: "dark",
     strictSecretMask: false,
     reducedMotion: false,
+    watchClipboard: true,
   };
 
   const deckListeners = new Set<(s: DeckSnapshot) => void>();
@@ -415,6 +416,27 @@ export function createBrowserBridge(opts?: { enableTimer?: boolean }): ClipChord
           : out,
       };
     },
+    copySlotTransformed: async (slotIndex, transform) => {
+      const entry = slots[slotIndex];
+      if (!entry) throw new Error(`Slot ${slotIndex + 1} is empty.`);
+      const res = applyTransform(entry.content, transform);
+      const out = res.applied ? res.output : entry.content;
+      try {
+        await navigator.clipboard?.writeText(out);
+      } catch {
+        /* optional in preview */
+      }
+      return {
+        delivery: "copiedOnly",
+        fallbackReason: null,
+        transformUsed: res.applied ? transform : "RAW",
+        transformFallback: res.applied ? null : res.fallbackReason,
+        snapshot: snapshot(),
+        previewOutput: entry.isSecret
+          ? `[SECRET COPIED — ${maskSecret(entry.content, settings.strictSecretMask)}]`
+          : out,
+      };
+    },
     popZipper: async (transform) => {
       const entry = queue.shift();
       if (!entry) throw new Error("Zipper queue is empty.");
@@ -606,9 +628,11 @@ export function createBrowserBridge(opts?: { enableTimer?: boolean }): ClipChord
         pasteDelayMs: Math.min(500, Math.max(20, Math.round(next.pasteDelayMs))),
         strictSecretMask: Boolean(next.strictSecretMask),
         reducedMotion: Boolean(next.reducedMotion),
+        watchClipboard: Boolean(next.watchClipboard),
       };
       return emitDeck();
     },
+    setWindowMode: async () => {},
     collapseIsland: async () => {
       modeListeners.forEach((cb) => {
         cb("compact");

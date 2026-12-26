@@ -7,14 +7,14 @@ use std::time::{Duration, Instant};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WindowEvent};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tokio::sync::Notify;
 
 use core::models::{
     AppSettings, DeckSnapshot, PasteDelivery, PasteMode, PasteOutcome, ShortcutBindingStatus,
-    ToastEventPayload, ToastKind, TransformMeta, TransformMode, TransformResult,
+    ToastEventPayload, ToastKind, TransformMeta, TransformMode, TransformResult, MAX_PAYLOAD_BYTES,
 };
 use core::persistence;
 use core::secrets::sha256_bytes;
@@ -30,6 +30,7 @@ const BLUR_HIDE_DEBOUNCE: Duration = Duration::from_millis(180);
 const SHOW_SETTLE_GRACE: Duration = Duration::from_millis(200);
 const SECRET_CLIPBOARD_POST_PASTE_MS: u64 = 1500;
 const SECRET_CLIPBOARD_COPY_ONLY_MS: u64 = 25_000;
+const CLIPBOARD_POLL_INTERVAL: Duration = Duration::from_millis(650);
 
 struct WindowTiming {
     last_shown_at: Option<Instant>,
@@ -41,10 +42,19 @@ pub struct AppState {
     pub store: Mutex<DeckStore>,
     pub config_dir: PathBuf,
     pub expiry_notify: Arc<Notify>,
+    last_clipboard_hash: Mutex<Option<[u8; 32]>>,
     timing: Mutex<WindowTiming>,
 }
 
 impl AppState {
+    fn record_self_clipboard_hash(&self, text: &str) {
+        let mut last = self
+            .last_clipboard_hash
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *last = Some(sha256_bytes(text));
+    }
+
     fn persist_non_secret_deck(&self, app: &AppHandle) -> Result<(), String> {
         let persisted = {
             let guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -87,10 +97,23 @@ impl AppState {
     }
 }
 
-fn position_window_top_center(app: &AppHandle) {
+fn target_window_logical_size(mode: &str) -> (f64, f64) {
+    match mode {
+        "compact" => (344.0, 64.0),
+        "toast" => (420.0, 76.0),
+        _ => (640.0, 556.0),
+    }
+}
+
+/// Resize the native HUD window to tightly hug the current Dynamic Island state
+/// so collapsed mode never blocks desktop clicks underneath an invisible box.
+fn sync_window_bounds(app: &AppHandle, mode: &str) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
+    let (logical_w, logical_h) = target_window_logical_size(mode);
+    let _ = window.set_size(LogicalSize::new(logical_w, logical_h));
+
     let monitor = window
         .current_monitor()
         .ok()
@@ -100,11 +123,10 @@ fn position_window_top_center(app: &AppHandle) {
     if let Some(m) = monitor {
         let mon_pos = m.position();
         let mon_size = m.size();
-        let win_size = window
-            .outer_size()
-            .unwrap_or(tauri::PhysicalSize::new(640, 556));
-        let top_offset = (10.0 * m.scale_factor()).round() as i32;
-        let x = mon_pos.x + ((mon_size.width as i32 - win_size.width as i32) / 2);
+        let scale = m.scale_factor();
+        let target_phys_w = (logical_w * scale).round() as i32;
+        let top_offset = (10.0 * scale).round() as i32;
+        let x = mon_pos.x + ((mon_size.width as i32 - target_phys_w) / 2);
         let y = mon_pos.y + top_offset;
         let _ = window.set_position(PhysicalPosition::new(x, y));
     }
@@ -131,12 +153,17 @@ fn emit_toast(app: &AppHandle, kind: ToastKind, title: impl Into<String>, detail
 fn show_hud_mode(app: &AppHandle, state: &AppState, mode: &str, refresh_clipboard: bool) {
     if refresh_clipboard {
         let raw = app.clipboard().read_text().map_err(|e| e.to_string());
+        if let Ok(ref txt) = raw {
+            if !txt.trim().is_empty() && txt.len() <= MAX_PAYLOAD_BYTES {
+                state.record_self_clipboard_hash(txt);
+            }
+        }
         let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
         guard.stage_clipboard(raw, now_epoch_ms());
     }
 
     if let Some(window) = app.get_webview_window("main") {
-        position_window_top_center(app);
+        sync_window_bounds(app, mode);
         let _ = window.show();
         let _ = window.set_focus();
     }
@@ -144,7 +171,7 @@ fn show_hud_mode(app: &AppHandle, state: &AppState, mode: &str, refresh_clipboar
     {
         let mut timing = state.timing.lock().unwrap_or_else(|e| e.into_inner());
         timing.last_shown_at = Some(Instant::now());
-        timing.expanded = mode != "compact";
+        timing.expanded = !matches!(mode, "compact" | "toast");
     }
 
     let _ = emit_deck(app, state);
@@ -169,6 +196,7 @@ fn toggle_hud_from_trigger(app: &AppHandle, state: &AppState, ignore_recent_blur
             let mut timing = state.timing.lock().unwrap_or_else(|e| e.into_inner());
             timing.expanded = false;
         }
+        sync_window_bounds(app, "compact");
         let _ = app.emit(EVENT_HUD_MODE, "compact");
     } else {
         show_hud_mode(app, state, "expanded", true);
@@ -184,6 +212,7 @@ fn clear_clipboard_if_matches(app: &AppHandle, state: &AppState, hashes: &[[u8; 
     };
     let current_hash = sha256_bytes(&current);
     if hashes.iter().any(|h| h == &current_hash) {
+        state.record_self_clipboard_hash("");
         let _ = app.clipboard().write_text(String::new());
         let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
         if guard.last_secret_clipboard_hash() == Some(current_hash) {
@@ -258,6 +287,7 @@ async fn finish_paste_delivery(
     prepared: core::store::PreparedPaste,
     hide_before_paste: bool,
 ) -> Result<PasteOutcome, String> {
+    state.record_self_clipboard_hash(prepared.text.as_str());
     app.clipboard()
         .write_text(prepared.text.as_str())
         .map_err(|e| format!("Failed to write clipboard: {e}"))?;
@@ -308,7 +338,7 @@ async fn finish_paste_delivery(
 
     if hide_before_paste {
         if let Some(window) = app.get_webview_window("main") {
-            position_window_top_center(app);
+            sync_window_bounds(app, "compact");
             let _ = window.show();
         }
         let _ = app.emit(EVENT_HUD_MODE, "compact");
@@ -386,6 +416,54 @@ fn spawn_expiry_watcher(app: AppHandle) {
                     }
                 }
             }
+        }
+    });
+}
+
+/// Low-overhead background clipboard observer that automatically stages copies,
+/// updates History, and arms the Secret Auto-Burn countdown without capturing
+/// ClipChord's own paste or wipe writes.
+fn spawn_clipboard_watcher(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(CLIPBOARD_POLL_INTERVAL).await;
+            let watch_enabled = {
+                let state = app.state::<AppState>();
+                let guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+                guard.settings().watch_clipboard
+            };
+            if !watch_enabled {
+                continue;
+            }
+            let Ok(raw) = app.clipboard().read_text() else {
+                continue;
+            };
+            if raw.trim().is_empty() || raw.len() > MAX_PAYLOAD_BYTES {
+                continue;
+            }
+            let hash = sha256_bytes(&raw);
+            let state = app.state::<AppState>();
+            {
+                let mut last = state
+                    .last_clipboard_hash
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if *last == Some(hash) {
+                    continue;
+                }
+                *last = Some(hash);
+            }
+            let is_secret = {
+                let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+                let view = guard.stage_clipboard(Ok(raw), now_epoch_ms());
+                view.is_secret
+            };
+            if is_secret {
+                state.expiry_notify.notify_one();
+            } else {
+                let _ = state.persist_non_secret_deck(&app);
+            }
+            let _ = emit_deck(&app, state.inner());
         }
     });
 }
@@ -872,10 +950,48 @@ fn update_settings(
 }
 
 #[tauri::command]
+fn set_window_mode(app: AppHandle, state: State<'_, AppState>, mode: String) -> Result<(), String> {
+    let mut timing = state.timing.lock().unwrap_or_else(|e| e.into_inner());
+    timing.expanded = !matches!(mode.as_str(), "compact" | "toast");
+    drop(timing);
+    sync_window_bounds(&app, &mode);
+    Ok(())
+}
+
+#[tauri::command]
+fn copy_slot_transformed(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    slot_index: usize,
+    transform: TransformMode,
+) -> Result<PasteOutcome, String> {
+    let prepared = {
+        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        guard.prepare_paste_slot(slot_index, transform)?
+    };
+    state.record_self_clipboard_hash(prepared.text.as_str());
+    app.clipboard()
+        .write_text(prepared.text.as_str())
+        .map_err(|e| format!("Failed to write clipboard: {e}"))?;
+    if let (true, Some(hash)) = (prepared.is_secret, prepared.secret_hash) {
+        schedule_secret_clipboard_wipe(app.clone(), hash, SECRET_CLIPBOARD_COPY_ONLY_MS);
+    }
+    let snapshot = emit_deck(&app, state.inner());
+    Ok(PasteOutcome {
+        delivery: PasteDelivery::CopiedOnly,
+        fallback_reason: None,
+        transform_used: prepared.transform_used,
+        transform_fallback: prepared.transform_fallback,
+        snapshot,
+    })
+}
+
+#[tauri::command]
 fn collapse_island(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let mut timing = state.timing.lock().unwrap_or_else(|e| e.into_inner());
     timing.expanded = false;
     drop(timing);
+    sync_window_bounds(&app, "compact");
     let _ = app.emit(EVENT_HUD_MODE, "compact");
     Ok(())
 }
@@ -938,10 +1054,20 @@ pub fn run() {
                 register_shortcuts(app.handle(), &settings.toggle_chord, &settings.pop_chord);
             store.set_shortcuts(shortcut_statuses);
 
+            // Seed initial clipboard hash so pre-existing clipboard text is not
+            // unexpectedly treated as a brand-new copy on launch.
+            let initial_hash = app
+                .clipboard()
+                .read_text()
+                .ok()
+                .filter(|t| !t.trim().is_empty())
+                .map(|t| sha256_bytes(&t));
+
             app.manage(AppState {
                 store: Mutex::new(store),
                 config_dir,
                 expiry_notify: Arc::new(Notify::new()),
+                last_clipboard_hash: Mutex::new(initial_hash),
                 timing: Mutex::new(WindowTiming {
                     last_shown_at: Some(Instant::now()),
                     last_blurred_at: None,
@@ -949,9 +1075,10 @@ pub fn run() {
                 }),
             });
 
-            position_window_top_center(app.handle());
+            sync_window_bounds(app.handle(), "compact");
             let _ = setup_tray(app.handle());
             spawn_expiry_watcher(app.handle().clone());
+            spawn_clipboard_watcher(app.handle().clone());
 
             Ok(())
         })
@@ -969,6 +1096,7 @@ pub fn run() {
                     timing.expanded = false;
                     timing.last_blurred_at = Some(Instant::now());
                     drop(timing);
+                    sync_window_bounds(app_handle, "compact");
                     let _ = app_handle.emit(EVENT_HUD_MODE, "compact");
                 }
             }
@@ -982,6 +1110,7 @@ pub fn run() {
             store_slot,
             set_slot_label,
             paste_slot,
+            copy_slot_transformed,
             pop_zipper,
             preview_slot_transform,
             toggle_lock_slot,
@@ -998,6 +1127,7 @@ pub fn run() {
             export_deck_json,
             import_deck_json,
             update_settings,
+            set_window_mode,
             collapse_island,
             hide_hud,
         ])

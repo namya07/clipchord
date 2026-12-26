@@ -25,6 +25,7 @@ export interface ClipChordBridge {
   storeSlot(slotIndex: number, content: string): Promise<DeckSnapshot>;
   setSlotLabel(slotIndex: number, label: string | null): Promise<DeckSnapshot>;
   pasteSlot(slotIndex: number, transform: TransformMode): Promise<PasteOutcome>;
+  copySlotTransformed(slotIndex: number, transform: TransformMode): Promise<PasteOutcome>;
   popZipper(transform: TransformMode): Promise<PasteOutcome>;
   previewSlotTransform(slotIndex: number, transform: TransformMode): Promise<TransformResult>;
   toggleLockSlot(slotIndex: number): Promise<DeckSnapshot>;
@@ -41,6 +42,7 @@ export interface ClipChordBridge {
   exportDeckJson(): Promise<string>;
   importDeckJson(json: string): Promise<DeckSnapshot>;
   updateSettings(settings: AppSettings): Promise<DeckSnapshot>;
+  setWindowMode(mode: "compact" | "toast" | "expanded"): Promise<void>;
   collapseIsland(): Promise<void>;
   hideHud(): Promise<void>;
   /** Preview-only helpers for the browser sandbox. */

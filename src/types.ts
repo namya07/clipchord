@@ -38,6 +38,7 @@ export interface AppSettings {
   theme: ThemeMode;
   strictSecretMask: boolean;
   reducedMotion: boolean;
+  watchClipboard: boolean;
 }
 
 export interface SlotView {

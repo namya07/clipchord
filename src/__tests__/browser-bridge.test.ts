@@ -87,4 +87,16 @@ describe("browser bridge lifecycle", () => {
     const matches = afterStore.history.filter((h) => h.preview === "echo pinned");
     expect(matches).toHaveLength(1);
   });
+
+  it("copies transformed slot output directly without mutating deck or exposing secrets", async () => {
+    const bridge = createBrowserBridge({ enableTimer: false });
+    const tsOutcome = await bridge.copySlotTransformed(0, "TS");
+    expect(tsOutcome.delivery).toBe("copiedOnly");
+    expect(tsOutcome.transformUsed).toBe("TS");
+    expect(tsOutcome.previewOutput).toContain("export interface Root");
+
+    const secretOutcome = await bridge.copySlotTransformed(2, "RAW");
+    expect(secretOutcome.delivery).toBe("copiedOnly");
+    expect(secretOutcome.previewOutput).toContain("[SECRET COPIED");
+  });
 });

@@ -5,6 +5,20 @@ All notable changes to **ClipChord** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-26
+
+### Added
+- **Dynamic Compact Window Resizing**: The frameless Tauri overlay now resizes cleanly between `344×64` (collapsed pill), `420×76` (activity toast), and `640×556` (expanded Switchboard/Palette/History/Settings) with HiDPI-aware top-center placement so collapsed clicks pass straight through to apps underneath.
+- **Background Clipboard Watcher (`watchClipboard`)**: Lightweight 650ms poller with SHA-256 self-write guarding that automatically stages OS `Ctrl/Cmd+C` copies into History, arms RAM-only TTL expiry immediately for detected secrets, and persists non-secret history. Toggleable in Settings via **Background Clipboard Capture** (enabled by default; legacy settings JSON defaults to `true`).
+- **1-Click Inspector Copy**: New **Copy** button on the Live Transform Inspector bar (`copy_slot_transformed`) that copies the focused slot in the currently selected transform mode without collapsing the island.
+- **GitHub Pages Live Interactive Demo**: Auto-morphing browser demo (`450ms` after load, suppressible with `?compact=1`) deployed via `.github/workflows/pages.yml` with relative Vite base paths (`base: "./"`), 1-click scenario presets (`JSON → TypeScript`, `JSON → Zod`, `Palette (⌘K)`, `Zero-Leak Mask`, `+3 OAuth Queue`, `Pop Zipper`), empty-deck guidance, and a `★ Star on GitHub` link.
+- **Showcase Media & CI Split**: Added scrollbar-free cropped screenshots, animated `docs/assets/clipchord-demo.gif`, `docs/assets/social-preview.png` (`1280×640`), a competitor comparison table, and 10-second developer workflows in `README.md`. Moved `macos-latest` CI checks to `.github/workflows/macos-check.yml` (manual + weekly) so push CI stays green on Ubuntu + Windows, and switched tagged releases to `releaseDraft: false`.
+
+### Fixed
+- Eliminated the invisible `640×556` click-blocking region around the collapsed Dynamic Island pill on desktop.
+- Eliminated stale clipboard history when users copy with `Ctrl/Cmd+C` outside the HUD.
+- Fixed red push-blocking CI badge caused by GitHub's `macos-latest` arm64 runner queue timeouts.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

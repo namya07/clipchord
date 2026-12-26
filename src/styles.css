@@ -2159,6 +2159,20 @@ textarea:focus-visible,
   font-variant-numeric: tabular-nums;
 }
 
+.pg-btn--star {
+  text-decoration: none;
+  color: var(--led-amber);
+  background: var(--led-amber-soft);
+  border-color: var(--well-border);
+  font-weight: 600;
+}
+
+.pg-btn--star:hover {
+  color: var(--led-amber);
+  background: var(--led-amber-soft);
+  opacity: 0.92;
+}
+
 html[data-reduced-motion="true"] *,
 html[data-reduced-motion="true"] *::before,
 html[data-reduced-motion="true"] *::after {

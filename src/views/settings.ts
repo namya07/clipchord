@@ -68,6 +68,16 @@ export function renderSettingsLayer(
 
         <div class="setting-row">
           <div class="setting-meta">
+            <span class="setting-title">Background Clipboard Capture</span>
+            <span class="setting-desc">Auto-capture copies into History &amp; arm secret burn timers</span>
+          </div>
+          <button type="button" id="set-watch-clipboard" role="switch" aria-checked="${draft.watchClipboard}" class="switch-btn ${draft.watchClipboard ? "switch-btn--on" : ""}">
+            ${draft.watchClipboard ? "ON" : "OFF"}
+          </button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-meta">
             <span class="setting-title">Synthetic Auto-Paste</span>
             <span class="setting-desc">${esc(snap.pasteCapability.reason ?? "Writes clipboard, hides HUD, sends Ctrl/Cmd+V")}</span>
           </div>

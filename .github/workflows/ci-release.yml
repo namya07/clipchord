@@ -51,13 +51,9 @@ jobs:
           cargo test --all-targets
           cargo clippy --all-targets -- -D warnings
 
-  cross-platform:
-    name: Compile, Test & Clippy (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  windows:
+    name: Compile, Test & Clippy (Windows)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
 
@@ -89,7 +85,7 @@ jobs:
   release:
     name: Build Release (${{ matrix.platform }})
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [ci, cross-platform]
+    needs: [ci, windows]
     permissions:
       contents: write
     strategy:
@@ -137,7 +133,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "ClipChord v__VERSION__"
-          releaseBody: "Cross-platform ClipChord release artifacts (.AppImage, .deb, .dmg, .msi, .exe)."
-          releaseDraft: true
+          releaseBody: "Cross-platform ClipChord release artifacts (.AppImage, .deb, .dmg, .msi, .exe). Zero-telemetry, 100% offline."
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

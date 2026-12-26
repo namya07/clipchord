@@ -84,6 +84,10 @@ function setIslandState(next: IslandState, opts?: { resetDial?: boolean }): void
 
   if (next !== "expanded") editingLabelSlot = null;
   if (!isPanelOpen(next)) toast.hideInline();
+  if (inTauri) {
+    const winMode = next === "compact" ? "compact" : next === "toast" ? "toast" : "expanded";
+    void bridge.setWindowMode(winMode);
+  }
 
   if (next === "expanded" && (wasClosed || opts?.resetDial)) {
     activeTransform = "RAW";
@@ -180,13 +184,18 @@ async function refreshInspector(): Promise<void> {
 function updateInspectorDom(): void {
   const tagEl = islandEl.querySelector<HTMLElement>("[data-inspector-tag]");
   const codeEl = islandEl.querySelector<HTMLElement>("[data-inspector-code]");
+  const copyBtn = islandEl.querySelector<HTMLButtonElement>("[data-inspector-copy]");
   if (!tagEl || !codeEl || !snapshot) return;
 
+  const allEmpty = snapshot.slots.every((s) => s === null);
   const slot = snapshot.slots[focusedSlot];
   if (!slot) {
     tagEl.className = "inspector-tag";
-    tagEl.textContent = `SLOT ${focusedSlot + 1}`;
-    codeEl.textContent = `Empty slot — press Shift+${focusedSlot + 1} to stash staged clipboard.`;
+    tagEl.textContent = allEmpty ? "WELCOME" : `SLOT ${focusedSlot + 1}`;
+    codeEl.textContent = allEmpty
+      ? "Copy text anywhere (auto-captured to History & Staged), then press Shift+1–9 to pin."
+      : `Empty slot — press Shift+${focusedSlot + 1} to stash staged clipboard.`;
+    if (copyBtn) copyBtn.disabled = true;
     return;
   }
 
@@ -194,6 +203,7 @@ function updateInspectorDom(): void {
     tagEl.className = "inspector-tag inspector-tag--redacted";
     tagEl.textContent = `SHIELD · ${activeTransform}`;
     codeEl.textContent = currentPreview.output;
+    if (copyBtn) copyBtn.disabled = false;
     return;
   }
 
@@ -201,6 +211,7 @@ function updateInspectorDom(): void {
     tagEl.className = "inspector-tag inspector-tag--error";
     tagEl.textContent = `${activeTransform} N/A`;
     codeEl.textContent = currentPreview.fallbackReason ?? "Transform unavailable for this slot.";
+    if (copyBtn) copyBtn.disabled = false;
     return;
   }
 
@@ -210,6 +221,7 @@ function updateInspectorDom(): void {
   const oneLine = raw.replace(/\r?\n/g, " ").trim();
   const warn = currentPreview?.warning ? `  · ${currentPreview.warning}` : "";
   codeEl.textContent = `${oneLine}${warn}`;
+  if (copyBtn) copyBtn.disabled = false;
 }
 
 function updateBurnCountdowns(): void {
@@ -646,6 +658,35 @@ function bindRootListeners(): void {
         await handleExportDeck();
       } else if (action === "import-deck") {
         islandEl.querySelector<HTMLInputElement>("#deck-import-file")?.click();
+      } else if (action === "copy-inspector") {
+        const slot = snapshot?.slots[focusedSlot];
+        if (!slot) {
+          toast.show({
+            kind: "warn",
+            title: `Slot ${focusedSlot + 1} empty`,
+            detail: "Nothing to copy from this slot",
+          });
+          return;
+        }
+        try {
+          const outcome = await bridge.copySlotTransformed(focusedSlot, activeTransform);
+          snapshot = outcome.snapshot;
+          if (outcome.previewOutput && playground) {
+            playground.receivePaste(
+              outcome.previewOutput,
+              slot.label ? `Slot ${focusedSlot + 1} (${slot.label})` : `Slot ${focusedSlot + 1}`,
+              outcome.transformUsed,
+            );
+          }
+          const modeLabel = outcome.transformFallback ? "RAW fallback" : outcome.transformUsed;
+          toast.show({
+            kind: "stash",
+            title: `Copied S${focusedSlot + 1} · ${modeLabel}`,
+            detail: outcome.transformFallback ?? "Ready to paste",
+          });
+        } catch (err) {
+          toast.show({ kind: "warn", title: "Copy failed", detail: String(err) });
+        }
       }
       return;
     }
@@ -752,6 +793,16 @@ function bindRootListeners(): void {
         btn.classList.toggle("switch-btn--on", settingsDraft.strictSecretMask);
         btn.setAttribute("aria-checked", String(settingsDraft.strictSecretMask));
         btn.textContent = settingsDraft.strictSecretMask ? "ON" : "OFF";
+      }
+      return;
+    }
+    if (target.closest("#set-watch-clipboard") && settingsDraft) {
+      settingsDraft.watchClipboard = !settingsDraft.watchClipboard;
+      const btn = islandEl.querySelector<HTMLButtonElement>("#set-watch-clipboard");
+      if (btn) {
+        btn.classList.toggle("switch-btn--on", settingsDraft.watchClipboard);
+        btn.setAttribute("aria-checked", String(settingsDraft.watchClipboard));
+        btn.textContent = settingsDraft.watchClipboard ? "ON" : "OFF";
       }
       return;
     }
@@ -971,16 +1022,23 @@ async function init(): Promise<void> {
         if (isPanelOpen(islandState)) setIslandState("compact");
         else setIslandState("expanded", { resetDial: true });
       },
-      onStageSample: async (label, content) => {
-        if (!bridge.stageDemoClipboard) return;
-        snapshot = await bridge.stageDemoClipboard(content);
-        if (islandState !== "expanded") setIslandState("expanded", { resetDial: true });
-        else render();
-        toast.show({
-          kind: "stash",
-          title: `Staged: ${label}`,
-          detail: "Click any slot or press Shift+1–9",
-        });
+      onDemoTransform: (mode) => {
+        void (async () => {
+          focusedSlot = 0;
+          moreTransformsOpen = mode === "ZOD";
+          if (islandState !== "expanded") setIslandState("expanded");
+          else render();
+          await setTransformMode(mode);
+        })();
+      },
+      onOpenPalette: () => {
+        setIslandState("palette");
+      },
+      onToggleStrictMask: () => {
+        void (async () => {
+          if (islandState === "compact") setIslandState("expanded");
+          await handleToggleStrictMask();
+        })();
       },
       onLoadOAuthZipper: async () => {
         if (!bridge.enqueueDemoItems) return;
@@ -1001,6 +1059,12 @@ async function init(): Promise<void> {
 
   render();
   syncBurnTicker();
+
+  if (!inTauri && !new URLSearchParams(window.location.search).has("compact")) {
+    window.setTimeout(() => {
+      if (islandState === "compact") setIslandState("expanded", { resetDial: true });
+    }, 450);
+  }
 }
 
 void init();

@@ -1194,6 +1194,7 @@ mod tests {
             theme: super::super::models::ThemeMode::Light,
             strict_secret_mask: true,
             reduced_motion: true,
+            watch_clipboard: false,
         }
         .sanitized();
         assert!(!s.toggle_chord.is_empty());
@@ -1202,6 +1203,14 @@ mod tests {
         assert_eq!(s.paste_delay_ms, 500);
         assert!(s.strict_secret_mask);
         assert!(s.reduced_motion);
+        assert!(!s.watch_clipboard);
+
+        // Legacy settings JSON without watchClipboard should default to true.
+        let legacy: AppSettings = serde_json::from_str(
+            r#"{"toggleChord":"Ctrl+Alt+V","popChord":"Ctrl+Alt+Q","secretTtlSeconds":300,"pasteDelayMs":90,"autoPaste":true,"theme":"dark"}"#,
+        )
+        .unwrap();
+        assert!(legacy.watch_clipboard);
     }
 
     #[test]

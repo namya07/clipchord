@@ -22,7 +22,7 @@ describe("offline and IPC wire contract", () => {
     expect(conf.app.security.csp).not.toMatch(/fonts\.googleapis\.com/i);
     expect(conf.app.security.csp).not.toMatch(/fonts\.gstatic\.com/i);
     expect(conf.app.security.csp).toContain("font-src 'self' data:");
-    expect(conf.version).toBe("0.3.0");
+    expect(conf.version).toBe("0.4.0");
   });
 
   it("exposes expected camelCase DeckSnapshot and AppSettings fields", async () => {
@@ -40,6 +40,7 @@ describe("offline and IPC wire contract", () => {
 
     expect(snap.settings).toHaveProperty("strictSecretMask");
     expect(snap.settings).toHaveProperty("reducedMotion");
+    expect(snap.settings).toHaveProperty("watchClipboard");
     expect(snap.settings).toHaveProperty("toggleChord");
     expect(snap.settings).toHaveProperty("popChord");
   });
