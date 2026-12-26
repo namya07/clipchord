@@ -1,62 +1,44 @@
-import { createBridge, isTauriRuntime } from "./bridge";
-import { createPlayground, type PlaygroundController } from "./playground";
+import "@fontsource/jetbrains-mono/latin-400.css";
+import "@fontsource/jetbrains-mono/latin-500.css";
+import "@fontsource/jetbrains-mono/latin-600.css";
+import "@fontsource/space-grotesk/latin-400.css";
+import "@fontsource/space-grotesk/latin-500.css";
+import "@fontsource/space-grotesk/latin-600.css";
+import "@fontsource/space-grotesk/latin-700.css";
 import "./styles.css";
+
+import { createBridge, isTauriRuntime } from "./bridge";
+import { handleAppKeydown } from "./keyboard";
+import { createPlayground, type PlaygroundController } from "./playground";
+import { buildPaletteItems, formatCountdown, isPanelOpen, type PaletteItem } from "./state";
+import { createToastController } from "./toast";
 import {
-  ALL_TRANSFORM_MODES,
-  EXTENDED_TRANSFORM_MODES,
-  TRANSFORM_MODES,
   type AppSettings,
   type ContentKind,
   type DeckSnapshot,
+  EXTENDED_TRANSFORM_MODES,
   type IslandState,
-  type QueueItemView,
-  type ToastEventPayload,
+  TRANSFORM_MODES,
   type TransformMeta,
   type TransformMode,
   type TransformResult,
 } from "./types";
+import { renderCompactLayer, renderToastLayer } from "./views/compact";
+import { renderHistoryLayer, renderHistoryRowsHtml } from "./views/history";
+import { renderPaletteLayer, renderPaletteRowsHtml } from "./views/palette";
+import { renderSettingsLayer } from "./views/settings";
+import { renderExpandedLayer } from "./views/switchboard";
 
 const bridge = createBridge();
 const inTauri = isTauriRuntime();
 
 const islandEl = document.getElementById("island") as HTMLElement;
+const inlineToastEl = document.getElementById("inline-toast");
 const playgroundEl = document.getElementById("playground") as HTMLElement;
 
 if (!inTauri) {
   document.body.classList.add("is-browser");
 }
-
-// Inline minimal hardware SVG icons
-const ICONS = {
-  lock: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
-  unlock: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></svg>`,
-  shield: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
-  flame: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c1 4 5 6.5 5 11a5 5 0 0 1-10 0c0-2.5 1.5-4.5 2.5-5.5.5 2 1.5 2.5 2.5 2.5 0-3-1-5.5 0-8z"/></svg>`,
-  trash: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>`,
-  edit: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
-  pin: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1h1V4H7v2h1a1 1 0 0 1 1 1Z"/></svg>`,
-  search: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`,
-  history: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>`,
-  gear: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>`,
-  sun: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
-  moon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>`,
-  collapse: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>`,
-  refresh: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>`,
-  check: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>`,
-  zipper: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>`,
-  warn: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>`,
-  paste: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="4" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>`,
-};
-
-const HISTORY_FILTERS: Array<"ALL" | ContentKind> = [
-  "ALL",
-  "JSON",
-  "CODE",
-  "CMD",
-  "URL",
-  "EMAIL",
-  "SECRET",
-];
 
 // Application State
 let snapshot: DeckSnapshot | null = null;
@@ -68,60 +50,29 @@ let focusedSlot = 0;
 let editingLabelSlot: number | null = null;
 let stashArmed = false;
 let currentPreview: TransformResult | null = null;
-let activeToast: ToastEventPayload | null = null;
-let toastTimer: number | null = null;
 let burnTimerId: number | null = null;
 let settingsDraft: AppSettings | null = null;
 let settingsError = "";
 let burningSlotIndex: number | null = null;
 let previewSeq = 0;
 
-// History view state
 let historyQuery = "";
 let historyFilter: "ALL" | ContentKind = "ALL";
-
-// Command Palette state
 let paletteQuery = "";
 let paletteCursor = 0;
+let currentPaletteItems: PaletteItem[] = [];
 
 let playground: PlaygroundController | null = null;
 
-interface PaletteItem {
-  id: string;
-  group: "ACTION" | "TRANSFORM" | "SLOT" | "HISTORY";
-  title: string;
-  subtitle: string;
-  accent?: "amber" | "sage" | "vermilion";
-  run: () => Promise<void> | void;
-}
+const toast = createToastController({
+  getIslandState: () => islandState,
+  setIslandState: (next) => setIslandState(next),
+  inlineEl: inlineToastEl,
+});
 
-function esc(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function formatCountdown(msRemaining: number): string {
-  const secs = Math.max(0, Math.ceil(msRemaining / 1000));
-  const m = Math.floor(secs / 60);
-  const s = secs % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
-
-function applyTheme(theme: "dark" | "light"): void {
-  document.documentElement.setAttribute("data-theme", theme);
-}
-
-function isPanelOpen(state: IslandState): boolean {
-  return (
-    state === "expanded" ||
-    state === "history" ||
-    state === "palette" ||
-    state === "settings"
-  );
+function applyAppearance(settings: AppSettings): void {
+  document.documentElement.setAttribute("data-theme", settings.theme);
+  document.documentElement.setAttribute("data-reduced-motion", String(settings.reducedMotion));
 }
 
 function setIslandState(next: IslandState, opts?: { resetDial?: boolean }): void {
@@ -131,12 +82,9 @@ function setIslandState(next: IslandState, opts?: { resetDial?: boolean }): void
   islandEl.dataset.state = next;
   document.body.classList.toggle("is-island-open", isPanelOpen(next));
 
-  if (next !== "expanded") {
-    editingLabelSlot = null;
-  }
-  if (!isPanelOpen(next)) {
-    hideInlineToast();
-  }
+  if (next !== "expanded") editingLabelSlot = null;
+  if (!isPanelOpen(next)) toast.hideInline();
+
   if (next === "expanded" && (wasClosed || opts?.resetDial)) {
     activeTransform = "RAW";
     moreTransformsOpen = false;
@@ -166,59 +114,46 @@ function setIslandState(next: IslandState, opts?: { resetDial?: boolean }): void
   }
 }
 
-function hideInlineToast(): void {
-  const el = document.getElementById("inline-toast");
-  if (!el) return;
-  el.classList.remove("inline-toast--visible");
-  el.hidden = true;
-}
-
-function showInlineToast(payload: ToastEventPayload): void {
-  const el = document.getElementById("inline-toast");
-  if (!el) return;
-  const icon =
-    payload.kind === "burn"
-      ? ICONS.flame
-      : payload.kind === "zipper"
-        ? ICONS.zipper
-        : payload.kind === "warn"
-          ? ICONS.warn
-          : ICONS.check;
-  const detail = payload.detail
-    ? `<span class="inline-toast-detail">${esc(payload.detail)}</span>`
-    : "";
-  el.innerHTML = `
-    <span class="toast-orb toast-orb--${payload.kind} inline-toast-orb">${icon}</span>
-    <span class="inline-toast-copy">
-      <span class="inline-toast-title">${esc(payload.title)}</span>
-      ${detail}
-    </span>
-  `;
-  el.hidden = false;
-  requestAnimationFrame(() => {
-    el.classList.add("inline-toast--visible");
+function currentPaletteList(): PaletteItem[] {
+  if (!snapshot) return [];
+  return buildPaletteItems(snapshot, transformRegistry, activeTransform, paletteQuery, {
+    burnAll: async () => {
+      await handleBurnAllSecrets();
+      setIslandState("expanded");
+    },
+    openHistory: () => setIslandState("history"),
+    toggleTheme: async () => {
+      await handleToggleTheme();
+      setIslandState("expanded");
+    },
+    toggleStrictMask: async () => {
+      await handleToggleStrictMask();
+      setIslandState("expanded");
+    },
+    exportDeck: async () => {
+      await handleExportDeck();
+    },
+    refreshStaged: async () => {
+      snapshot = await bridge.refreshStagedClipboard();
+      setIslandState("expanded");
+    },
+    clearZipper: async () => {
+      snapshot = await bridge.clearZipper();
+      setIslandState("expanded");
+    },
+    clearHistory: async () => {
+      snapshot = await bridge.clearHistory();
+      setIslandState("expanded");
+    },
+    openSettings: () => setIslandState("settings"),
+    selectTransform: async (mode, isPrimary) => {
+      moreTransformsOpen = !isPrimary;
+      setIslandState("expanded");
+      await setTransformMode(mode);
+    },
+    pasteSlot: (index) => handlePasteSlot(index),
+    pasteHistory: (id) => handlePasteHistoryItem(id),
   });
-}
-
-function showToast(payload: ToastEventPayload, durationMs = 2200): void {
-  activeToast = payload;
-  if (toastTimer !== null) window.clearTimeout(toastTimer);
-  if (islandState === "compact" || islandState === "toast") {
-    hideInlineToast();
-    setIslandState("toast");
-    toastTimer = window.setTimeout(() => {
-      if (islandState === "toast") {
-        setIslandState("compact");
-      }
-      activeToast = null;
-    }, durationMs);
-  } else {
-    showInlineToast(payload);
-    toastTimer = window.setTimeout(() => {
-      hideInlineToast();
-      activeToast = null;
-    }, durationMs);
-  }
 }
 
 async function refreshInspector(): Promise<void> {
@@ -280,14 +215,12 @@ function updateInspectorDom(): void {
 function updateBurnCountdowns(): void {
   if (!snapshot) return;
   const now = Date.now();
-
-  const pillSecret = islandEl.querySelector<HTMLElement>("[data-pill-secret]");
+  const pillSecret = islandEl.querySelector<HTMLElement>("[data-pill-secret] span");
   if (pillSecret && snapshot.nextExpiryMs) {
     pillSecret.textContent = formatCountdown(snapshot.nextExpiryMs - now);
   }
-
   for (const slot of snapshot.slots) {
-    if (!slot || !slot.isSecret || !slot.expiresAtMs || !slot.ttlSeconds) continue;
+    if (!slot?.isSecret || !slot.expiresAtMs || !slot.ttlSeconds) continue;
     const rem = Math.max(0, slot.expiresAtMs - now);
     const ratio = Math.min(1, rem / (slot.ttlSeconds * 1000));
     const ttlEl = islandEl.querySelector<HTMLElement>(`[data-slot-ttl="${slot.index}"]`);
@@ -318,29 +251,35 @@ async function handlePasteSlot(index: number): Promise<void> {
     if (snapshot.staged && !snapshot.staged.emptyReason) {
       await handleStashSlot(index);
     } else {
-      showToast({ kind: "warn", title: `Slot ${index + 1} empty`, detail: "Nothing staged to stash" });
+      toast.show({
+        kind: "warn",
+        title: `Slot ${index + 1} empty`,
+        detail: "Nothing staged to stash",
+      });
     }
     return;
   }
-
   islandEl.querySelector<HTMLElement>(`[data-slot="${index}"]`)?.classList.add("keycap--pressed");
-
   try {
     const outcome = await bridge.pasteSlot(index, activeTransform);
     snapshot = outcome.snapshot;
     if (outcome.previewOutput && playground) {
-      playground.receivePaste(outcome.previewOutput, slot.label ? `Slot ${index + 1} (${slot.label})` : `Slot ${index + 1}`, outcome.transformUsed);
+      playground.receivePaste(
+        outcome.previewOutput,
+        slot.label ? `Slot ${index + 1} (${slot.label})` : `Slot ${index + 1}`,
+        outcome.transformUsed,
+      );
     }
     const modeLabel = outcome.transformFallback ? "RAW fallback" : outcome.transformUsed;
     const deliveryLabel = outcome.delivery === "autoPasted" ? "Auto-pasted" : "Copied to clipboard";
     setIslandState("compact");
-    showToast({
+    toast.show({
       kind: "paste",
       title: `Slot ${index + 1} · ${modeLabel}`,
       detail: outcome.transformFallback ?? deliveryLabel,
     });
   } catch (err) {
-    showToast({ kind: "warn", title: "Paste failed", detail: String(err) });
+    toast.show({ kind: "warn", title: "Paste failed", detail: String(err) });
   }
 }
 
@@ -352,37 +291,37 @@ async function handlePasteHistoryItem(id: number): Promise<void> {
       playground.receivePaste(outcome.previewOutput, "History", outcome.transformUsed);
     }
     setIslandState("compact");
-    showToast({
+    toast.show({
       kind: "paste",
       title: `History pasted · ${outcome.transformUsed}`,
       detail: outcome.delivery === "autoPasted" ? "Auto-pasted" : "Copied to clipboard",
     });
   } catch (err) {
-    showToast({ kind: "warn", title: "Paste failed", detail: String(err) });
+    toast.show({ kind: "warn", title: "Paste failed", detail: String(err) });
   }
 }
 
 async function handlePinHistoryItem(id: number): Promise<void> {
   if (!snapshot) return;
-  const emptyIdx = snapshot.slots.findIndex((s) => s === null);
+  const emptyIdx = snapshot.slots.indexOf(null);
   const target = emptyIdx >= 0 ? emptyIdx : snapshot.slots.findIndex((s) => !s?.locked);
   if (target < 0) {
-    showToast({ kind: "warn", title: "All slots locked", detail: "Unlock a slot to pin" });
+    toast.show({ kind: "warn", title: "All slots locked", detail: "Unlock a slot to pin" });
     return;
   }
   try {
     snapshot = await bridge.pinHistoryToSlot(id, target);
     focusedSlot = target;
     render();
-    showToast({ kind: "stash", title: `Pinned to Slot ${target + 1}`, detail: null });
+    toast.show({ kind: "stash", title: `Pinned to Slot ${target + 1}`, detail: null });
   } catch (err) {
-    showToast({ kind: "warn", title: "Pin failed", detail: String(err) });
+    toast.show({ kind: "warn", title: "Pin failed", detail: String(err) });
   }
 }
 
 async function handleStashSlot(index: number): Promise<void> {
   if (!snapshot?.staged || snapshot.staged.emptyReason) {
-    showToast({ kind: "warn", title: "Nothing staged", detail: "Copy text first, then refresh" });
+    toast.show({ kind: "warn", title: "Nothing staged", detail: "Copy text first, then refresh" });
     return;
   }
   try {
@@ -391,19 +330,21 @@ async function handleStashSlot(index: number): Promise<void> {
     focusedSlot = index;
     await refreshInspector();
     render();
-    showToast({
+    toast.show({
       kind: "stash",
       title: `Stashed to Slot ${index + 1}`,
-      detail: snapshot.slots[index]?.isSecret ? "Shielded in RAM only" : snapshot.slots[index]?.kind ?? null,
+      detail: snapshot.slots[index]?.isSecret
+        ? "Shielded in RAM only"
+        : (snapshot.slots[index]?.kind ?? null),
     });
   } catch (err) {
-    showToast({ kind: "warn", title: "Stash blocked", detail: String(err) });
+    toast.show({ kind: "warn", title: "Stash blocked", detail: String(err) });
   }
 }
 
 async function handleEnqueueStaged(): Promise<void> {
   if (!snapshot?.staged || snapshot.staged.emptyReason) {
-    showToast({ kind: "warn", title: "Nothing staged", detail: "Clipboard has no text" });
+    toast.show({ kind: "warn", title: "Nothing staged", detail: "Clipboard has no text" });
     return;
   }
   try {
@@ -411,7 +352,7 @@ async function handleEnqueueStaged(): Promise<void> {
     render();
     syncBurnTicker();
   } catch (err) {
-    showToast({ kind: "warn", title: "Queue full", detail: String(err) });
+    toast.show({ kind: "warn", title: "Queue full", detail: String(err) });
   }
 }
 
@@ -424,13 +365,13 @@ async function handlePopZipper(): Promise<void> {
     }
     const left = outcome.snapshot.queue.length;
     setIslandState("compact");
-    showToast({
+    toast.show({
       kind: "zipper",
       title: `Zipper popped · ${outcome.transformUsed}`,
       detail: left === 0 ? "Queue now empty" : `${left} remaining in tape`,
     });
   } catch (err) {
-    showToast({ kind: "warn", title: "Zipper empty", detail: String(err) });
+    toast.show({ kind: "warn", title: "Zipper empty", detail: String(err) });
   }
 }
 
@@ -438,7 +379,7 @@ async function handleClearOrBurnSlot(index: number): Promise<void> {
   const slot = snapshot?.slots[index];
   if (!slot) return;
   const wasSecret = slot.isSecret;
-  if (wasSecret) {
+  if (wasSecret && !snapshot?.settings.reducedMotion) {
     burningSlotIndex = index;
     render();
     await new Promise((r) => window.setTimeout(r, 280));
@@ -450,11 +391,15 @@ async function handleClearOrBurnSlot(index: number): Promise<void> {
     render();
     syncBurnTicker();
     if (wasSecret) {
-      showToast({ kind: "burn", title: `Slot ${index + 1} burned`, detail: "Cleared from RAM & matching clipboard" });
+      toast.show({
+        kind: "burn",
+        title: `Slot ${index + 1} burned`,
+        detail: "Cleared from RAM & matching clipboard",
+      });
     }
   } catch (err) {
     burningSlotIndex = null;
-    showToast({ kind: "warn", title: "Clear failed", detail: String(err) });
+    toast.show({ kind: "warn", title: "Clear failed", detail: String(err) });
   }
 }
 
@@ -465,27 +410,7 @@ async function handleBurnAllSecrets(): Promise<void> {
     render();
     syncBurnTicker();
   } catch (err) {
-    showToast({ kind: "warn", title: "Burn failed", detail: String(err) });
-  }
-}
-
-async function handleToggleLock(index: number): Promise<void> {
-  try {
-    snapshot = await bridge.toggleLockSlot(index);
-    render();
-  } catch (err) {
-    showToast({ kind: "warn", title: "Cannot lock", detail: String(err) });
-  }
-}
-
-async function handleToggleSecret(index: number): Promise<void> {
-  try {
-    snapshot = await bridge.toggleSecretOverride(index);
-    await refreshInspector();
-    render();
-    syncBurnTicker();
-  } catch (err) {
-    showToast({ kind: "warn", title: "Shield error", detail: String(err) });
+    toast.show({ kind: "warn", title: "Burn failed", detail: String(err) });
   }
 }
 
@@ -494,10 +419,52 @@ async function handleToggleTheme(): Promise<void> {
   const nextTheme = snapshot.settings.theme === "dark" ? "light" : "dark";
   try {
     snapshot = await bridge.updateSettings({ ...snapshot.settings, theme: nextTheme });
-    applyTheme(nextTheme);
+    applyAppearance(snapshot.settings);
     render();
   } catch (err) {
-    showToast({ kind: "warn", title: "Theme update failed", detail: String(err) });
+    toast.show({ kind: "warn", title: "Theme update failed", detail: String(err) });
+  }
+}
+
+async function handleToggleStrictMask(): Promise<void> {
+  if (!snapshot) return;
+  const nextMask = !snapshot.settings.strictSecretMask;
+  try {
+    snapshot = await bridge.updateSettings({ ...snapshot.settings, strictSecretMask: nextMask });
+    applyAppearance(snapshot.settings);
+    await refreshInspector();
+    render();
+    toast.show({
+      kind: "stash",
+      title: nextMask ? "Zero-leak masking ON" : "Zero-leak masking OFF",
+      detail: nextMask
+        ? "Secrets render as ••••••••••••••••"
+        : "Short prefix/suffix hints restored",
+    });
+  } catch (err) {
+    toast.show({ kind: "warn", title: "Mask toggle failed", detail: String(err) });
+  }
+}
+
+async function handleExportDeck(): Promise<void> {
+  try {
+    const json = await bridge.exportDeckJson();
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "clipchord-deck-backup.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast.show({
+      kind: "stash",
+      title: "Deck exported",
+      detail: "clipchord-deck-backup.json (secrets excluded)",
+    });
+  } catch (err) {
+    toast.show({ kind: "warn", title: "Export failed", detail: String(err) });
   }
 }
 
@@ -510,12 +477,18 @@ async function setTransformMode(mode: TransformMode): Promise<void> {
     track.classList.toggle("dial-track--ext", primaryIdx < 0);
   }
   islandEl.querySelectorAll<HTMLButtonElement>("[data-dial-mode]").forEach((btn) => {
-    btn.classList.toggle("dial-btn--active", btn.dataset.dialMode === mode);
+    const active = btn.dataset.dialMode === mode;
+    btn.classList.toggle("dial-btn--active", active);
+    btn.setAttribute("aria-selected", String(active));
   });
   islandEl.querySelectorAll<HTMLButtonElement>("[data-ext-mode]").forEach((btn) => {
-    btn.classList.toggle("ext-chip--active", btn.dataset.extMode === mode);
+    const active = btn.dataset.extMode === mode;
+    btn.classList.toggle("ext-chip--active", active);
+    btn.setAttribute("aria-selected", String(active));
   });
-  const moreBtn = islandEl.querySelector<HTMLButtonElement>("[data-action='toggle-more-transforms']");
+  const moreBtn = islandEl.querySelector<HTMLButtonElement>(
+    "[data-action='toggle-more-transforms']",
+  );
   if (moreBtn) {
     const isExt = EXTENDED_TRANSFORM_MODES.includes(mode);
     moreBtn.classList.toggle("more-dial-btn--active", isExt || moreTransformsOpen);
@@ -524,635 +497,96 @@ async function setTransformMode(mode: TransformMode): Promise<void> {
   await refreshInspector();
 }
 
-function buildPaletteItems(): PaletteItem[] {
-  if (!snapshot) return [];
-  const q = paletteQuery.trim().toLowerCase();
-  const items: PaletteItem[] = [];
-
-  // Actions
-  const actions: PaletteItem[] = [
-    {
-      id: "act-burn",
-      group: "ACTION",
-      title: "Burn All Secrets",
-      subtitle: `${snapshot.secretCount} active across slots, queue & history`,
-      accent: "vermilion",
-      run: async () => {
-        await handleBurnAllSecrets();
-        setIslandState("expanded");
-      },
-    },
-    {
-      id: "act-history",
-      group: "ACTION",
-      title: "Open Searchable History",
-      subtitle: `${snapshot.history.length} recent clipboard entries`,
-      accent: "sage",
-      run: () => setIslandState("history"),
-    },
-    {
-      id: "act-theme",
-      group: "ACTION",
-      title: `Switch to ${snapshot.settings.theme === "dark" ? "Rams Ceramic (Light)" : "Studio Carbon (Dark)"}`,
-      subtitle: "Toggle hardware chassis theme",
-      run: async () => {
-        await handleToggleTheme();
-        setIslandState("expanded");
-      },
-    },
-    {
-      id: "act-refresh",
-      group: "ACTION",
-      title: "Refresh Staged Clipboard",
-      subtitle: "Snapshot current OS clipboard into staging strip",
-      run: async () => {
-        snapshot = await bridge.refreshStagedClipboard();
-        setIslandState("expanded");
-      },
-    },
-    {
-      id: "act-clear-q",
-      group: "ACTION",
-      title: "Clear Zipper Queue",
-      subtitle: `${snapshot.queue.length} queued items`,
-      run: async () => {
-        snapshot = await bridge.clearZipper();
-        setIslandState("expanded");
-      },
-    },
-    {
-      id: "act-clear-hist",
-      group: "ACTION",
-      title: "Clear History",
-      subtitle: `Remove all ${snapshot.history.length} history entries`,
-      run: async () => {
-        snapshot = await bridge.clearHistory();
-        setIslandState("expanded");
-      },
-    },
-    {
-      id: "act-settings",
-      group: "ACTION",
-      title: "Open Settings",
-      subtitle: "Shortcuts, secret TTL & paste delay",
-      run: () => setIslandState("settings"),
-    },
-  ];
-  items.push(...actions);
-
-  // All 10 Transforms
-  const reg = transformRegistry.length
-    ? transformRegistry
-    : ALL_TRANSFORM_MODES.map((m) => ({
-        mode: m,
-        label: m,
-        description: `Switch transform dial to ${m}`,
-        primary: TRANSFORM_MODES.includes(m),
-      }));
-  for (const meta of reg) {
-    items.push({
-      id: `tx-${meta.mode}`,
-      group: "TRANSFORM",
-      title: `Transform: ${meta.label}`,
-      subtitle: meta.description,
-      accent: meta.mode === activeTransform ? "amber" : undefined,
-      run: async () => {
-        moreTransformsOpen = !meta.primary;
-        setIslandState("expanded");
-        await setTransformMode(meta.mode);
-      },
-    });
-  }
-
-  // Occupied slots
-  for (const slot of snapshot.slots) {
-    if (!slot) continue;
-    const labelStr = slot.label ? ` · ${slot.label}` : "";
-    items.push({
-      id: `slot-${slot.index}`,
-      group: "SLOT",
-      title: `Slot ${slot.index + 1}${labelStr}`,
-      subtitle: slot.preview.replace(/\r?\n/g, " "),
-      accent: slot.isSecret ? "vermilion" : undefined,
-      run: () => handlePasteSlot(slot.index),
-    });
-  }
-
-  // History entries
-  for (const h of snapshot.history.slice(0, 15)) {
-    items.push({
-      id: `hist-${h.id}`,
-      group: "HISTORY",
-      title: h.isSecret ? `Secret (${h.secretType ?? "MASKED"})` : h.kind,
-      subtitle: h.preview.replace(/\r?\n/g, " "),
-      accent: h.isSecret ? "vermilion" : undefined,
-      run: () => handlePasteHistoryItem(h.id),
-    });
-  }
-
-  if (!q) return items.slice(0, 14);
-  return items
-    .filter((item) =>
-      `${item.group} ${item.title} ${item.subtitle}`.toLowerCase().includes(q),
-    )
-    .slice(0, 14);
+function saveInlineLabel(idx: number, rawValue: string): void {
+  if (editingLabelSlot !== idx) return;
+  editingLabelSlot = null;
+  void (async () => {
+    try {
+      snapshot = await bridge.setSlotLabel(idx, rawValue || null);
+    } catch (err) {
+      toast.show({ kind: "warn", title: "Label failed", detail: String(err) });
+    }
+    render();
+  })();
 }
 
 // ---------------------------------------------------------------------------
-// Rendering
+// Rendering (Full structural + Targeted list updates)
 // ---------------------------------------------------------------------------
 
-function badgeClassForKind(kind: ContentKind): string {
-  switch (kind) {
-    case "SECRET":
-      return "keycap-badge keycap-badge--secret";
-    case "JSON":
-      return "keycap-badge keycap-badge--json";
-    case "CODE":
-    case "CMD":
-      return "keycap-badge keycap-badge--code";
-    case "URL":
-    case "EMAIL":
-      return "keycap-badge keycap-badge--url";
-    default:
-      return "keycap-badge";
-  }
-}
-
-function renderCompactLayer(snap: DeckSnapshot): string {
-  const hasSecret = snap.secretCount > 0;
-  const matrix = snap.slots
-    .map((slot) => {
-      if (!slot) return `<span class="mini-led"></span>`;
-      if (slot.isSecret) return `<span class="mini-led mini-led--secret"></span>`;
-      if (slot.locked) return `<span class="mini-led mini-led--locked"></span>`;
-      return `<span class="mini-led mini-led--filled"></span>`;
-    })
-    .join("");
-
-  const secretBadge =
-    hasSecret && snap.nextExpiryMs
-      ? `<span class="pill-badge pill-badge--secret" data-pill-secret>${formatCountdown(snap.nextExpiryMs - Date.now())}</span>`
-      : "";
-  const queueBadge =
-    snap.queue.length > 0
-      ? `<span class="pill-badge pill-badge--queue">Q${snap.queue.length}</span>`
-      : "";
-  const hintBadge =
-    !secretBadge && !queueBadge
-      ? `<span class="pill-badge">${esc(snap.settings.toggleChord)}</span>`
-      : "";
-
-  return `
-    <div class="layer layer--compact" data-action="expand-island" role="button" tabindex="0" aria-label="Expand ClipChord Switchboard">
-      <div class="pill-brand">
-        <span class="aperture-ring">
-          <span class="aperture-core ${hasSecret ? "aperture-core--secret" : ""}"></span>
-        </span>
-        <span class="pill-title">ClipChord</span>
-      </div>
-      <div class="mini-matrix" aria-hidden="true">${matrix}</div>
-      <div class="pill-telemetry">
-        ${secretBadge}
-        ${queueBadge}
-        ${hintBadge}
-      </div>
-    </div>
-  `;
-}
-
-function renderToastLayer(): string {
-  const toast = activeToast ?? { kind: "paste", title: "ClipChord Ready", detail: null };
-  const icon =
-    toast.kind === "burn"
-      ? ICONS.flame
-      : toast.kind === "zipper"
-        ? ICONS.zipper
-        : toast.kind === "warn"
-          ? ICONS.warn
-          : ICONS.check;
-
-  return `
-    <div class="layer layer--toast" data-action="expand-island" role="status" aria-live="polite">
-      <div class="toast-orb toast-orb--${toast.kind}">${icon}</div>
-      <div class="toast-copy">
-        <div class="toast-title">${esc(toast.title)}</div>
-        ${toast.detail ? `<div class="toast-detail">${esc(toast.detail)}</div>` : ""}
-      </div>
-      <div class="toast-wave toast-orb--${toast.kind}" style="background:transparent" aria-hidden="true">
-        <span></span><span></span><span></span>
-      </div>
-    </div>
-  `;
-}
-
-function renderExpandedLayer(snap: DeckSnapshot): string {
-  const capLabel =
-    snap.pasteCapability.mode === "autoPaste" && snap.settings.autoPaste
-      ? "Auto-Paste"
-      : "Copy-Only";
-
-  const staged = snap.staged;
-  const stagedPreview =
-    !staged || staged.emptyReason
-      ? esc(staged?.emptyReason ?? "No clipboard snapshot")
-      : esc(staged.preview.replace(/\r?\n/g, " "));
-  const stagedClass = !staged || staged.emptyReason
-    ? "staged-preview staged-preview--empty"
-    : staged.isSecret
-      ? "staged-preview staged-preview--secret"
-      : "staged-preview";
-
-  const capsHtml = snap.slots
-    .map((slot, idx) => {
-      const num = idx + 1;
-      const isFocused = idx === focusedSlot;
-      const isBurning = burningSlotIndex === idx;
-      if (!slot) {
-        return `
-          <div
-            class="keycap keycap--empty ${isFocused ? "keycap--focused" : ""} ${stashArmed ? "keycap--stash-target" : ""}"
-            data-slot="${idx}"
-            style="--cap-i:${idx}"
-            role="button"
-            tabindex="0"
-            aria-label="Slot ${num} empty"
-          >
-            <div class="keycap-top">
-              <div class="keycap-legend-wrap">
-                <span class="keycap-legend">${num}</span>
-                <span class="keycap-badge">EMPTY</span>
-              </div>
-              <span class="led-dot"></span>
-            </div>
-            <div class="keycap-body keycap-body--empty">${stashArmed ? "Click to stash" : `+ Stash ⇧${num}`}</div>
-          </div>
-        `;
-      }
-
-      const now = Date.now();
-      const remMs = slot.expiresAtMs ? Math.max(0, slot.expiresAtMs - now) : 0;
-      const ratio =
-        slot.isSecret && slot.ttlSeconds
-          ? Math.min(1, remMs / (slot.ttlSeconds * 1000))
-          : 0;
-      const ledClass = slot.isSecret
-        ? "led-dot led-dot--vermilion"
-        : slot.locked
-          ? "led-dot led-dot--sage"
-          : "led-dot led-dot--amber";
-      const badgeClass = badgeClassForKind(slot.isSecret ? "SECRET" : slot.kind);
-      const legendText = slot.label ?? (slot.isSecret ? "SECRET" : slot.kind);
-      const isEditing = editingLabelSlot === idx;
-
-      return `
-        <div
-          class="keycap ${isFocused ? "keycap--focused" : ""} ${isBurning ? "keycap--burning" : ""} ${stashArmed ? "keycap--stash-target" : ""}"
-          data-slot="${idx}"
-          style="--cap-i:${idx}"
-          role="button"
-          tabindex="0"
-          aria-label="Slot ${num} ${esc(legendText)}"
-        >
-          <div class="keycap-top">
-            <div class="keycap-legend-wrap">
-              <span class="keycap-legend">${num}</span>
-              ${
-                isEditing
-                  ? `<input class="label-inline-input" data-label-input="${idx}" type="text" maxlength="20" value="${esc(slot.label ?? "")}" placeholder="${slot.kind}" />`
-                  : `<span class="${badgeClass} keycap-label-text" title="Click pencil to rename">${esc(legendText)}</span>`
-              }
-            </div>
-            <div class="keycap-right">
-              <span class="keycap-telemetry">
-                ${slot.isSecret ? `<span class="keycap-ttl" data-slot-ttl="${idx}">${formatCountdown(remMs)}</span>` : ""}
-                <span class="${ledClass}"></span>
-              </span>
-              <div class="keycap-actions">
-                <button type="button" class="cap-tool" data-tool="label" data-idx="${idx}" title="Rename slot label">${ICONS.edit}</button>
-                ${
-                  slot.isSecret
-                    ? ""
-                    : `<button type="button" class="cap-tool ${slot.locked ? "cap-tool--active" : ""}" data-tool="lock" data-idx="${idx}" title="${slot.locked ? "Unlock slot" : "Lock slot"}">${slot.locked ? ICONS.lock : ICONS.unlock}</button>`
-                }
-                <button type="button" class="cap-tool ${slot.isSecret ? "cap-tool--active" : ""}" data-tool="shield" data-idx="${idx}" title="${slot.isSecret ? "Mark as non-secret" : "Shield as secret"}">${ICONS.shield}</button>
-                <button type="button" class="cap-tool cap-tool--danger" data-tool="clear" data-idx="${idx}" title="${slot.isSecret ? "Burn secret now" : "Clear slot"}">${slot.isSecret ? ICONS.flame : ICONS.trash}</button>
-              </div>
-            </div>
-          </div>
-          <div class="keycap-body ${slot.isSecret ? "keycap-body--secret" : ""}">${esc(slot.preview)}</div>
-          ${
-            slot.isSecret
-              ? `<div class="burn-fuse"><div class="burn-fuse-fill" data-slot-fuse="${idx}" style="transform:scaleX(${ratio.toFixed(4)})"></div></div>`
-              : ""
-          }
-        </div>
-      `;
-    })
-    .join("");
-
-  const queueHtml =
-    snap.queue.length === 0
-      ? `<span class="zipper-empty">Queue empty &mdash; press ⇧Q to enqueue staged clipboard</span>`
-      : snap.queue
-          .slice(0, 8)
-          .map(
-            (q, i) =>
-              `<span class="zipper-chip ${i === 0 ? "zipper-chip--head" : ""} ${q.isSecret ? "zipper-chip--secret" : ""}" title="${esc(q.preview)}"><span class="zipper-chip-dot"></span><span class="zipper-chip-text">#${i + 1} ${esc(q.preview)}</span></span>`,
-          )
-          .join("");
-
-  const primaryIdx = TRANSFORM_MODES.indexOf(activeTransform);
-  const isExtended = primaryIdx < 0;
-  const dialBtns = TRANSFORM_MODES.map(
-    (m) =>
-      `<button type="button" class="dial-btn ${m === activeTransform ? "dial-btn--active" : ""}" data-dial-mode="${m}">${m}</button>`,
-  ).join("");
-  const extBtns = EXTENDED_TRANSFORM_MODES.map(
-    (m) =>
-      `<button type="button" class="ext-chip ${m === activeTransform ? "ext-chip--active" : ""}" data-ext-mode="${m}">${m}</button>`,
-  ).join("");
-
-  return `
-    <div class="layer layer--expanded">
-      <div class="hw-header">
-        <div class="hw-header-left">
-          <span class="mode-chip ${stashArmed ? "mode-chip--stash" : ""}">
-            <span class="status-dot ${stashArmed ? "status-dot--amber" : ""}"></span>
-            ${stashArmed ? "STASH · 1–9" : "SWITCHBOARD"}
-          </span>
-          <span class="cap-status">${capLabel}</span>
-        </div>
-        <div class="hw-header-right">
-          <button type="button" class="mini-action" data-action="open-palette" title="Command Palette (Ctrl/Cmd+K)">⌘K</button>
-          <button type="button" class="mini-action" data-action="open-history" title="Searchable History">${ICONS.history} ${snap.history.length}</button>
-          <button type="button" class="mini-action ${stashArmed ? "mini-action--active" : ""}" data-action="arm-stash" title="Toggle Stash Mode (S)">Stash</button>
-          <button type="button" class="icon-btn" data-action="toggle-theme" title="Toggle theme">${snap.settings.theme === "dark" ? ICONS.sun : ICONS.moon}</button>
-          <button type="button" class="icon-btn" data-action="open-settings" title="Settings">${ICONS.gear}</button>
-          <button type="button" class="icon-btn" data-action="collapse" title="Collapse (Esc)">${ICONS.collapse}</button>
-        </div>
-      </div>
-
-      <div class="staged-bar">
-        <span class="staged-label">STAGED</span>
-        <span class="${stagedClass}">${stagedPreview}</span>
-        <button type="button" class="mini-action" data-action="refresh-staged" title="Read OS Clipboard">${ICONS.refresh}</button>
-        <button type="button" class="mini-action mini-action--sage" data-action="enqueue-staged" ${!staged || staged.emptyReason ? "disabled" : ""}>+Q</button>
-      </div>
-
-      <div class="keycap-grid">${capsHtml}</div>
-
-      <div class="inspector">
-        <span class="inspector-tag" data-inspector-tag>S${focusedSlot + 1} · ${activeTransform}</span>
-        <span class="inspector-code" data-inspector-code>Hover or select a keycap to inspect transform output.</span>
-      </div>
-
-      <div class="zipper-strip">
-        <span class="zipper-label">ZIPPER ${snap.queue.length}</span>
-        <div class="zipper-chips">${queueHtml}</div>
-        <button type="button" class="mini-action mini-action--sage" data-action="pop-zipper" ${snap.queue.length === 0 ? "disabled" : ""}>Pop (Q)</button>
-        <button type="button" class="mini-action" data-action="clear-zipper" ${snap.queue.length === 0 ? "disabled" : ""}>Clear</button>
-      </div>
-
-      ${moreTransformsOpen ? `<div class="ext-dial-row">${extBtns}</div>` : ""}
-
-      <div class="dial-bar">
-        <div class="dial-track ${isExtended ? "dial-track--ext" : ""}" data-dial-track style="--dial-idx:${Math.max(0, primaryIdx)}">
-          <span class="dial-thumb"></span>
-          ${dialBtns}
-        </div>
-        <button
-          type="button"
-          class="more-dial-btn ${isExtended || moreTransformsOpen ? "more-dial-btn--active" : ""}"
-          data-action="toggle-more-transforms"
-          title="Extended transforms: FMT, ZOD, YAML, B64, URL"
-        >${isExtended ? activeTransform : "+5"}</button>
-      </div>
-    </div>
-  `;
-}
-
-function renderHistoryLayer(snap: DeckSnapshot): string {
-  const q = historyQuery.trim().toLowerCase();
-  const filtered: QueueItemView[] = snap.history.filter((item) => {
-    if (historyFilter !== "ALL" && item.kind !== historyFilter) return false;
-    if (!q) return true;
-    return `${item.kind} ${item.preview} ${item.secretType ?? ""}`.toLowerCase().includes(q);
+function updateHistoryListDom(): void {
+  if (!snapshot) return;
+  const listEl = islandEl.querySelector<HTMLElement>("#history-list");
+  const countEl = islandEl.querySelector<HTMLElement>("#history-count");
+  if (!listEl) return;
+  const { html, count } = renderHistoryRowsHtml(snapshot, {
+    query: historyQuery,
+    filter: historyFilter,
   });
-
-  const filterHtml = HISTORY_FILTERS.map(
-    (f) =>
-      `<button type="button" class="filter-chip ${historyFilter === f ? "filter-chip--active" : ""}" data-hist-filter="${f}">${f}</button>`,
-  ).join("");
-
-  const rowsHtml =
-    filtered.length === 0
-      ? `<div class="empty-panel">No history entries match your filter.</div>`
-      : filtered
-          .map(
-            (h) => `
-              <div class="list-row">
-                <span class="${badgeClassForKind(h.isSecret ? "SECRET" : h.kind)} list-kind">${h.isSecret ? "SECRET" : h.kind}</span>
-                <span class="list-preview ${h.isSecret ? "list-preview--secret" : ""}" title="${esc(h.preview)}">${esc(h.preview.replace(/\r?\n/g, " "))}</span>
-                <div class="list-actions">
-                  <button type="button" class="cap-tool" data-hist-paste="${h.id}" title="Paste item">${ICONS.paste}</button>
-                  <button type="button" class="cap-tool" data-hist-pin="${h.id}" title="Pin to slot">${ICONS.pin}</button>
-                  <button type="button" class="cap-tool cap-tool--danger" data-hist-del="${h.id}" title="Delete">${ICONS.trash}</button>
-                </div>
-              </div>
-            `,
-          )
-          .join("");
-
-  return `
-    <div class="layer layer--history">
-      <div class="hw-header">
-        <div class="hw-header-left">
-          <span class="mode-chip">HISTORY · ${snap.history.length}</span>
-          <span class="cap-status">Secrets stay RAM-only</span>
-        </div>
-        <div class="hw-header-right">
-          <button type="button" class="btn-ghost btn-ghost--xs" data-action="back-to-deck">Back</button>
-        </div>
-      </div>
-
-      <div class="search-well">
-        <span class="search-icon">${ICONS.search}</span>
-        <input id="history-search" class="search-input" type="text" value="${esc(historyQuery)}" placeholder="Search clipboard history…" />
-      </div>
-
-      <div class="filter-row">${filterHtml}</div>
-
-      <div class="scroll-list">${rowsHtml}</div>
-
-      <div class="settings-footer">
-        <span class="cap-status">${filtered.length} shown · max 40</span>
-        <div style="display:flex;gap:6px">
-          <button type="button" class="btn-danger-ghost" data-action="burn-all" ${snap.secretCount === 0 ? "disabled" : ""}>Burn Secrets (${snap.secretCount})</button>
-          <button type="button" class="btn-ghost btn-ghost--xs" data-action="clear-history" ${snap.history.length === 0 ? "disabled" : ""}>Clear All</button>
-        </div>
-      </div>
-    </div>
-  `;
+  listEl.innerHTML = html;
+  if (countEl) countEl.textContent = `${count} shown · max 40`;
 }
 
-function renderPaletteLayer(): string {
-  const items = buildPaletteItems();
-  if (paletteCursor >= items.length) paletteCursor = Math.max(0, items.length - 1);
-
-  const rowsHtml =
-    items.length === 0
-      ? `<div class="empty-panel">No matching actions, transforms, or clips.</div>`
-      : items
-          .map(
-            (item, idx) => `
-              <button type="button" class="palette-row ${idx === paletteCursor ? "palette-row--active" : ""}" data-palette-idx="${idx}">
-                <span class="palette-group palette-group--${item.accent ?? "neutral"}">${item.group}</span>
-                <span class="palette-text">
-                  <span class="palette-title">${esc(item.title)}</span>
-                  <span class="palette-sub">${esc(item.subtitle)}</span>
-                </span>
-              </button>
-            `,
-          )
-          .join("");
-
-  return `
-    <div class="layer layer--palette">
-      <div class="hw-header">
-        <div class="hw-header-left">
-          <span class="mode-chip">COMMAND PALETTE</span>
-          <span class="cap-status">↑↓ Enter · Esc</span>
-        </div>
-        <div class="hw-header-right">
-          <button type="button" class="btn-ghost btn-ghost--xs" data-action="back-to-deck">Back</button>
-        </div>
-      </div>
-
-      <div class="search-well">
-        <span class="search-icon">${ICONS.search}</span>
-        <input id="palette-input" class="search-input" type="text" value="${esc(paletteQuery)}" placeholder="Type a command, transform (zod, yaml, b64…), slot, or clip…" />
-      </div>
-
-      <div class="scroll-list" id="palette-list">${rowsHtml}</div>
-    </div>
-  `;
-}
-
-function renderSettingsLayer(snap: DeckSnapshot): string {
-  const draft = settingsDraft ?? snap.settings;
-  const toggleStatus = snap.shortcuts.find((s) => s.id === "toggle");
-  const popStatus = snap.shortcuts.find((s) => s.id === "pop");
-
-  return `
-    <div class="layer layer--settings">
-      <div class="hw-header">
-        <div class="hw-header-left">
-          <span class="mode-chip">SETTINGS</span>
-          <span class="cap-status">${esc(snap.pasteCapability.platform)}</span>
-        </div>
-        <div class="hw-header-right">
-          <button type="button" class="icon-btn" data-action="back-to-deck" title="Back (Esc)">${ICONS.collapse}</button>
-        </div>
-      </div>
-
-      <div class="settings-grid">
-        <div class="setting-row">
-          <div class="setting-meta">
-            <span class="setting-title">Toggle Switchboard Chord</span>
-            <span class="shortcut-status-line ${toggleStatus?.registered ? "" : "shortcut-status-line--err"}">
-              ${toggleStatus?.registered ? "Registered globally" : esc(toggleStatus?.error ?? "Not registered")}
-            </span>
-          </div>
-          <input id="set-toggle-chord" class="setting-input" type="text" value="${esc(draft.toggleChord)}" />
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-meta">
-            <span class="setting-title">Headless Zipper Pop Chord</span>
-            <span class="shortcut-status-line ${popStatus?.registered ? "" : "shortcut-status-line--err"}">
-              ${popStatus?.registered ? "Registered globally" : esc(popStatus?.error ?? "Not registered")}
-            </span>
-          </div>
-          <input id="set-pop-chord" class="setting-input" type="text" value="${esc(draft.popChord)}" />
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-meta">
-            <span class="setting-title">Secret Auto-Burn TTL</span>
-            <span class="setting-desc">Best-effort RAM expiration for detected secrets (30s&ndash;3600s)</span>
-          </div>
-          <div class="setting-range-wrap">
-            <input id="set-ttl" class="setting-range" type="range" min="30" max="3600" step="30" value="${draft.secretTtlSeconds}" />
-            <span class="setting-val" id="set-ttl-val">${draft.secretTtlSeconds}s</span>
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-meta">
-            <span class="setting-title">Synthetic Auto-Paste</span>
-            <span class="setting-desc">${esc(snap.pasteCapability.reason ?? "Writes clipboard, hides HUD, sends Ctrl/Cmd+V")}</span>
-          </div>
-          <button type="button" id="set-autopaste" class="switch-btn ${draft.autoPaste ? "switch-btn--on" : ""}">
-            ${draft.autoPaste ? "ON" : "OFF"}
-          </button>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-meta">
-            <span class="setting-title">Focus Restore Delay</span>
-            <span class="setting-desc">Wait after hide before injecting paste chord</span>
-          </div>
-          <div class="setting-range-wrap">
-            <input id="set-delay" class="setting-range" type="range" min="20" max="500" step="10" value="${draft.pasteDelayMs}" />
-            <span class="setting-val" id="set-delay-val">${draft.pasteDelayMs}ms</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="settings-error">${esc(settingsError)}</div>
-
-      <div class="settings-footer">
-        <button type="button" class="btn-danger-ghost" data-action="burn-all" ${snap.secretCount === 0 ? "disabled" : ""}>Burn All Secrets (${snap.secretCount})</button>
-        <div style="display:flex;gap:8px">
-          <button type="button" class="btn-ghost" data-action="back-to-deck">Cancel</button>
-          <button type="button" class="btn-primary" id="set-save">Save Settings</button>
-        </div>
-      </div>
-    </div>
-  `;
+function updatePaletteListDom(): void {
+  currentPaletteItems = currentPaletteList();
+  if (paletteCursor >= currentPaletteItems.length) {
+    paletteCursor = Math.max(0, currentPaletteItems.length - 1);
+  }
+  const listEl = islandEl.querySelector<HTMLElement>("#palette-list");
+  if (!listEl) return;
+  listEl.innerHTML = renderPaletteRowsHtml(currentPaletteItems, paletteCursor);
 }
 
 function render(): void {
   if (!snapshot) return;
+  currentPaletteItems = currentPaletteList();
+  if (paletteCursor >= currentPaletteItems.length) {
+    paletteCursor = Math.max(0, currentPaletteItems.length - 1);
+  }
+
   islandEl.innerHTML = [
     renderCompactLayer(snapshot),
-    renderToastLayer(),
-    renderExpandedLayer(snapshot),
-    renderHistoryLayer(snapshot),
-    renderPaletteLayer(),
-    renderSettingsLayer(snapshot),
+    renderToastLayer(toast.getActive()),
+    renderExpandedLayer(snapshot, {
+      focusedSlot,
+      editingLabelSlot,
+      stashArmed,
+      burningSlotIndex,
+      activeTransform,
+      moreTransformsOpen,
+    }),
+    renderHistoryLayer(snapshot, { query: historyQuery, filter: historyFilter }),
+    renderPaletteLayer(currentPaletteItems, { query: paletteQuery, cursor: paletteCursor }),
+    renderSettingsLayer(snapshot, settingsDraft, settingsError),
   ].join("");
 
-  bindEvents();
   if (islandState === "expanded") {
     updateInspectorDom();
     if (editingLabelSlot !== null) {
-      const inp = islandEl.querySelector<HTMLInputElement>(`[data-label-input="${editingLabelSlot}"]`);
+      const inp = islandEl.querySelector<HTMLInputElement>(
+        `[data-label-input="${editingLabelSlot}"]`,
+      );
       inp?.focus();
       inp?.select();
     }
   }
 }
 
-function bindEvents(): void {
-  islandEl.querySelectorAll<HTMLElement>("[data-action]").forEach((el) => {
-    el.addEventListener("click", async (e) => {
+// ---------------------------------------------------------------------------
+// Single Root Event Delegation (attached once at bootstrap)
+// ---------------------------------------------------------------------------
+
+function bindRootListeners(): void {
+  islandEl.addEventListener("click", async (e) => {
+    const target = e.target as HTMLElement | null;
+    if (!target || target.closest("[data-label-input]")) return;
+
+    const actionEl = target.closest<HTMLElement>("[data-action]");
+    if (actionEl) {
       e.stopPropagation();
-      const action = el.dataset.action;
+      const action = actionEl.dataset.action;
       if (action === "expand-island") {
-        if (toastTimer !== null) window.clearTimeout(toastTimer);
-        activeToast = null;
+        toast.clear();
         setIslandState("expanded", { resetDial: true });
       } else if (action === "collapse") {
         setIslandState("compact");
@@ -1190,388 +624,359 @@ function bindEvents(): void {
         syncBurnTicker();
       } else if (action === "burn-all") {
         await handleBurnAllSecrets();
+      } else if (action === "retry-persist") {
+        try {
+          snapshot = await bridge.retryPersistDeck();
+          render();
+        } catch (err) {
+          toast.show({ kind: "warn", title: "Retry failed", detail: String(err) });
+        }
+      } else if (action === "refresh-capability") {
+        snapshot = await bridge.refreshPasteCapability();
+        render();
+        toast.show({
+          kind: "stash",
+          title:
+            snapshot.pasteCapability.mode === "autoPaste"
+              ? "Auto-Paste available"
+              : "Still Copy-Only",
+          detail: snapshot.pasteCapability.reason ?? "Permission detected",
+        });
+      } else if (action === "export-deck") {
+        await handleExportDeck();
+      } else if (action === "import-deck") {
+        islandEl.querySelector<HTMLInputElement>("#deck-import-file")?.click();
       }
-    });
-  });
+      return;
+    }
 
-  // Keycap grid click / hover / focus
-  islandEl.querySelectorAll<HTMLElement>("[data-slot]").forEach((cap) => {
-    const idx = Number(cap.dataset.slot);
-    const selectFocus = () => {
-      if (editingLabelSlot !== null) return;
-      if (focusedSlot !== idx) {
-        focusedSlot = idx;
-        islandEl.querySelectorAll(".keycap--focused").forEach((el) => el.classList.remove("keycap--focused"));
-        cap.classList.add("keycap--focused");
-        void refreshInspector();
+    const toolBtn = target.closest<HTMLButtonElement>("[data-tool]");
+    if (toolBtn) {
+      e.stopPropagation();
+      const idx = Number(toolBtn.dataset.idx);
+      const tool = toolBtn.dataset.tool;
+      if (tool === "label") {
+        editingLabelSlot = idx;
+        render();
+      } else if (tool === "lock") {
+        try {
+          snapshot = await bridge.toggleLockSlot(idx);
+          render();
+        } catch (err) {
+          toast.show({ kind: "warn", title: "Cannot lock", detail: String(err) });
+        }
+      } else if (tool === "shield") {
+        try {
+          snapshot = await bridge.toggleSecretOverride(idx);
+          await refreshInspector();
+          render();
+          syncBurnTicker();
+        } catch (err) {
+          toast.show({ kind: "warn", title: "Shield error", detail: String(err) });
+        }
+      } else if (tool === "clear") {
+        await handleClearOrBurnSlot(idx);
       }
-    };
-    cap.addEventListener("mouseenter", selectFocus);
-    cap.addEventListener("focus", selectFocus);
-    cap.addEventListener("click", async () => {
+      return;
+    }
+
+    const dialBtn = target.closest<HTMLButtonElement>("[data-dial-mode], [data-ext-mode]");
+    if (dialBtn) {
+      e.stopPropagation();
+      const mode = (dialBtn.dataset.dialMode ?? dialBtn.dataset.extMode) as TransformMode;
+      void setTransformMode(mode);
+      return;
+    }
+
+    const slotEl = target.closest<HTMLElement>("[data-slot]");
+    if (slotEl) {
+      const idx = Number(slotEl.dataset.slot);
       if (editingLabelSlot === idx) return;
       focusedSlot = idx;
-      if (stashArmed) {
-        await handleStashSlot(idx);
-      } else {
-        await handlePasteSlot(idx);
+      if (stashArmed) await handleStashSlot(idx);
+      else await handlePasteSlot(idx);
+      return;
+    }
+
+    const filterBtn = target.closest<HTMLButtonElement>("[data-hist-filter]");
+    if (filterBtn) {
+      historyFilter = filterBtn.dataset.histFilter as "ALL" | ContentKind;
+      islandEl.querySelectorAll<HTMLButtonElement>("[data-hist-filter]").forEach((btn) => {
+        const active = btn.dataset.histFilter === historyFilter;
+        btn.classList.toggle("filter-chip--active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+      updateHistoryListDom();
+      return;
+    }
+
+    const histPaste = target.closest<HTMLButtonElement>("[data-hist-paste]");
+    if (histPaste) {
+      void handlePasteHistoryItem(Number(histPaste.dataset.histPaste));
+      return;
+    }
+    const histPin = target.closest<HTMLButtonElement>("[data-hist-pin]");
+    if (histPin) {
+      void handlePinHistoryItem(Number(histPin.dataset.histPin));
+      return;
+    }
+    const histDel = target.closest<HTMLButtonElement>("[data-hist-del]");
+    if (histDel) {
+      snapshot = await bridge.deleteHistoryItem(Number(histDel.dataset.histDel));
+      render();
+      syncBurnTicker();
+      return;
+    }
+
+    const paletteBtn = target.closest<HTMLButtonElement>("[data-palette-idx]");
+    if (paletteBtn) {
+      const item = currentPaletteItems[Number(paletteBtn.dataset.paletteIdx)];
+      if (item) void item.run();
+      return;
+    }
+
+    if (target.closest("#set-autopaste") && settingsDraft) {
+      settingsDraft.autoPaste = !settingsDraft.autoPaste;
+      const btn = islandEl.querySelector<HTMLButtonElement>("#set-autopaste");
+      if (btn) {
+        btn.classList.toggle("switch-btn--on", settingsDraft.autoPaste);
+        btn.setAttribute("aria-checked", String(settingsDraft.autoPaste));
+        btn.textContent = settingsDraft.autoPaste ? "ON" : "OFF";
       }
-    });
+      return;
+    }
+    if (target.closest("#set-strict-mask") && settingsDraft) {
+      settingsDraft.strictSecretMask = !settingsDraft.strictSecretMask;
+      const btn = islandEl.querySelector<HTMLButtonElement>("#set-strict-mask");
+      if (btn) {
+        btn.classList.toggle("switch-btn--on", settingsDraft.strictSecretMask);
+        btn.setAttribute("aria-checked", String(settingsDraft.strictSecretMask));
+        btn.textContent = settingsDraft.strictSecretMask ? "ON" : "OFF";
+      }
+      return;
+    }
+    if (target.closest("#set-reduced-motion") && settingsDraft) {
+      settingsDraft.reducedMotion = !settingsDraft.reducedMotion;
+      const btn = islandEl.querySelector<HTMLButtonElement>("#set-reduced-motion");
+      if (btn) {
+        btn.classList.toggle("switch-btn--on", settingsDraft.reducedMotion);
+        btn.setAttribute("aria-checked", String(settingsDraft.reducedMotion));
+        btn.textContent = settingsDraft.reducedMotion ? "ON" : "OFF";
+      }
+      return;
+    }
+    if (target.closest("#set-save") && settingsDraft) {
+      try {
+        snapshot = await bridge.updateSettings(settingsDraft);
+        settingsError = "";
+        applyAppearance(snapshot.settings);
+        setIslandState("expanded");
+        toast.show({ kind: "stash", title: "Settings saved", detail: "Preferences persisted" });
+      } catch (err) {
+        settingsError = String(err);
+        render();
+      }
+    }
   });
 
-  // Inline slot label editor
-  islandEl.querySelectorAll<HTMLInputElement>("[data-label-input]").forEach((inp) => {
-    const idx = Number(inp.dataset.labelInput);
-    const save = async () => {
-      const val = inp.value;
-      editingLabelSlot = null;
+  islandEl.addEventListener("mouseover", (e) => {
+    if (editingLabelSlot !== null || islandState !== "expanded") return;
+    const slotEl = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-slot]");
+    if (!slotEl) return;
+    const idx = Number(slotEl.dataset.slot);
+    if (focusedSlot !== idx) {
+      focusedSlot = idx;
+      islandEl.querySelectorAll(".keycap--focused").forEach((el) => {
+        el.classList.remove("keycap--focused");
+      });
+      slotEl.classList.add("keycap--focused");
+      void refreshInspector();
+    }
+  });
+
+  islandEl.addEventListener("focusin", (e) => {
+    if (editingLabelSlot !== null || islandState !== "expanded") return;
+    const slotEl = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-slot]");
+    if (!slotEl) return;
+    const idx = Number(slotEl.dataset.slot);
+    if (focusedSlot !== idx) {
+      focusedSlot = idx;
+      islandEl.querySelectorAll(".keycap--focused").forEach((el) => {
+        el.classList.remove("keycap--focused");
+      });
+      slotEl.classList.add("keycap--focused");
+      void refreshInspector();
+    }
+  });
+
+  islandEl.addEventListener("focusout", (e) => {
+    const inp = (e.target as HTMLElement | null)?.closest<HTMLInputElement>("[data-label-input]");
+    if (inp) saveInlineLabel(Number(inp.dataset.labelInput), inp.value);
+  });
+
+  islandEl.addEventListener("input", (e) => {
+    const target = e.target as HTMLInputElement | null;
+    if (!target) return;
+    if (target.id === "history-search") {
+      historyQuery = target.value;
+      updateHistoryListDom();
+    } else if (target.id === "palette-input") {
+      paletteQuery = target.value;
+      paletteCursor = 0;
+      updatePaletteListDom();
+    } else if (target.id === "set-ttl" && settingsDraft) {
+      settingsDraft.secretTtlSeconds = Number(target.value);
+      const valEl = islandEl.querySelector<HTMLElement>("#set-ttl-val");
+      if (valEl) valEl.textContent = `${target.value}s`;
+    } else if (target.id === "set-delay" && settingsDraft) {
+      settingsDraft.pasteDelayMs = Number(target.value);
+      const valEl = islandEl.querySelector<HTMLElement>("#set-delay-val");
+      if (valEl) valEl.textContent = `${target.value}ms`;
+    } else if (target.id === "set-toggle-chord" && settingsDraft) {
+      settingsDraft.toggleChord = target.value;
+    } else if (target.id === "set-pop-chord" && settingsDraft) {
+      settingsDraft.popChord = target.value;
+    }
+  });
+
+  islandEl.addEventListener("change", async (e) => {
+    const input = e.target as HTMLInputElement | null;
+    if (input?.id === "deck-import-file" && input.files?.[0]) {
       try {
-        snapshot = await bridge.setSlotLabel(idx, val || null);
+        const text = await input.files[0].text();
+        snapshot = await bridge.importDeckJson(text);
+        input.value = "";
+        render();
       } catch (err) {
-        showToast({ kind: "warn", title: "Label failed", detail: String(err) });
+        input.value = "";
+        toast.show({ kind: "warn", title: "Import failed", detail: String(err) });
       }
-      render();
-    };
-    inp.addEventListener("click", (e) => e.stopPropagation());
-    inp.addEventListener("keydown", (e) => {
+    }
+  });
+
+  islandEl.addEventListener("keydown", (e) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.matches("[data-label-input]")) {
+      const inp = target as HTMLInputElement;
       if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
-        void save();
+        saveInlineLabel(Number(inp.dataset.labelInput), inp.value);
       } else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
         editingLabelSlot = null;
         render();
       }
-    });
-    inp.addEventListener("blur", () => {
-      if (editingLabelSlot === idx) void save();
-    });
-  });
-
-  // Micro keycap tools
-  islandEl.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      const idx = Number(btn.dataset.idx);
-      const tool = btn.dataset.tool;
-      if (tool === "label") {
-        editingLabelSlot = idx;
-        render();
-      }
-      if (tool === "lock") await handleToggleLock(idx);
-      if (tool === "shield") await handleToggleSecret(idx);
-      if (tool === "clear") await handleClearOrBurnSlot(idx);
-    });
-  });
-
-  // Primary & Extended Transform Dial buttons
-  islandEl.querySelectorAll<HTMLButtonElement>("[data-dial-mode]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void setTransformMode(btn.dataset.dialMode as TransformMode);
-    });
-  });
-  islandEl.querySelectorAll<HTMLButtonElement>("[data-ext-mode]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void setTransformMode(btn.dataset.extMode as TransformMode);
-    });
-  });
-
-  // History view events
-  if (islandState === "history") {
-    const search = islandEl.querySelector<HTMLInputElement>("#history-search");
-    search?.addEventListener("input", () => {
-      historyQuery = search.value;
-      const caret = search.selectionStart ?? historyQuery.length;
-      render();
-      const nextInput = islandEl.querySelector<HTMLInputElement>("#history-search");
-      if (nextInput) {
-        nextInput.focus();
-        nextInput.setSelectionRange(caret, caret);
-      }
-    });
-    islandEl.querySelectorAll<HTMLButtonElement>("[data-hist-filter]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        historyFilter = btn.dataset.histFilter as "ALL" | ContentKind;
-        render();
-      });
-    });
-    islandEl.querySelectorAll<HTMLButtonElement>("[data-hist-paste]").forEach((btn) => {
-      btn.addEventListener("click", () => void handlePasteHistoryItem(Number(btn.dataset.histPaste)));
-    });
-    islandEl.querySelectorAll<HTMLButtonElement>("[data-hist-pin]").forEach((btn) => {
-      btn.addEventListener("click", () => void handlePinHistoryItem(Number(btn.dataset.histPin)));
-    });
-    islandEl.querySelectorAll<HTMLButtonElement>("[data-hist-del]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        snapshot = await bridge.deleteHistoryItem(Number(btn.dataset.histDel));
-        render();
-        syncBurnTicker();
-      });
-    });
-  }
-
-  // Command Palette events
-  if (islandState === "palette") {
-    const inp = islandEl.querySelector<HTMLInputElement>("#palette-input");
-    inp?.addEventListener("input", () => {
-      paletteQuery = inp.value;
-      paletteCursor = 0;
-      const caret = inp.selectionStart ?? paletteQuery.length;
-      render();
-      const nextInput = islandEl.querySelector<HTMLInputElement>("#palette-input");
-      if (nextInput) {
-        nextInput.focus();
-        nextInput.setSelectionRange(caret, caret);
-      }
-    });
-    inp?.addEventListener("keydown", (e) => {
-      const items = buildPaletteItems();
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        if (items.length) paletteCursor = (paletteCursor + 1) % items.length;
-        islandEl.querySelectorAll(".palette-row").forEach((r, i) => r.classList.toggle("palette-row--active", i === paletteCursor));
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        if (items.length) paletteCursor = (paletteCursor - 1 + items.length) % items.length;
-        islandEl.querySelectorAll(".palette-row").forEach((r, i) => r.classList.toggle("palette-row--active", i === paletteCursor));
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        const item = items[paletteCursor];
-        if (item) void item.run();
-      }
-    });
-    islandEl.querySelectorAll<HTMLButtonElement>("[data-palette-idx]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const items = buildPaletteItems();
-        const item = items[Number(btn.dataset.paletteIdx)];
-        if (item) void item.run();
-      });
-    });
-  }
-
-  // Settings controls
-  if (islandState === "settings" && settingsDraft) {
-    const ttlInput = islandEl.querySelector<HTMLInputElement>("#set-ttl");
-    const ttlVal = islandEl.querySelector<HTMLElement>("#set-ttl-val");
-    const delayInput = islandEl.querySelector<HTMLInputElement>("#set-delay");
-    const delayVal = islandEl.querySelector<HTMLElement>("#set-delay-val");
-    const autoBtn = islandEl.querySelector<HTMLButtonElement>("#set-autopaste");
-    const toggleInput = islandEl.querySelector<HTMLInputElement>("#set-toggle-chord");
-    const popInput = islandEl.querySelector<HTMLInputElement>("#set-pop-chord");
-    const saveBtn = islandEl.querySelector<HTMLButtonElement>("#set-save");
-
-    ttlInput?.addEventListener("input", () => {
-      if (!settingsDraft) return;
-      settingsDraft.secretTtlSeconds = Number(ttlInput.value);
-      if (ttlVal) ttlVal.textContent = `${ttlInput.value}s`;
-    });
-    delayInput?.addEventListener("input", () => {
-      if (!settingsDraft) return;
-      settingsDraft.pasteDelayMs = Number(delayInput.value);
-      if (delayVal) delayVal.textContent = `${delayInput.value}ms`;
-    });
-    toggleInput?.addEventListener("input", () => {
-      if (settingsDraft) settingsDraft.toggleChord = toggleInput.value;
-    });
-    popInput?.addEventListener("input", () => {
-      if (settingsDraft) settingsDraft.popChord = popInput.value;
-    });
-    autoBtn?.addEventListener("click", () => {
-      if (!settingsDraft) return;
-      settingsDraft.autoPaste = !settingsDraft.autoPaste;
-      autoBtn.classList.toggle("switch-btn--on", settingsDraft.autoPaste);
-      autoBtn.textContent = settingsDraft.autoPaste ? "ON" : "OFF";
-    });
-    saveBtn?.addEventListener("click", async () => {
-      if (!settingsDraft) return;
-      try {
-        snapshot = await bridge.updateSettings(settingsDraft);
-        settingsError = "";
-        setIslandState("expanded");
-        showToast({ kind: "stash", title: "Settings saved", detail: "Global bindings synced" });
-      } catch (err) {
-        settingsError = String(err);
-        render();
-      }
-    });
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Keyboard Engine with Input & Modal Focus Guards
-// ---------------------------------------------------------------------------
-
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT" ||
-    target.isContentEditable
-  );
-}
-
-window.addEventListener("keydown", async (e: KeyboardEvent) => {
-  // Command Palette shortcut works from any open state
-  if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K")) {
-    e.preventDefault();
-    if (islandState === "palette") {
-      setIslandState("expanded");
-    } else {
-      setIslandState("palette");
-    }
-    return;
-  }
-
-  if (e.key === "Escape") {
-    if (editingLabelSlot !== null) {
-      e.preventDefault();
-      editingLabelSlot = null;
-      render();
       return;
     }
-    if (islandState === "settings" || islandState === "history" || islandState === "palette") {
-      e.preventDefault();
-      setIslandState("expanded");
-    } else if (islandState === "expanded") {
-      e.preventDefault();
-      if (stashArmed) {
-        stashArmed = false;
-        render();
-      } else {
-        setIslandState("compact");
-        if (inTauri) await bridge.collapseIsland();
+
+    if (target?.id === "palette-input") {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (currentPaletteItems.length) {
+          paletteCursor = (paletteCursor + 1) % currentPaletteItems.length;
+        }
+        islandEl.querySelectorAll(".palette-row").forEach((r, i) => {
+          const active = i === paletteCursor;
+          r.classList.toggle("palette-row--active", active);
+          r.setAttribute("aria-selected", String(active));
+        });
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (currentPaletteItems.length) {
+          paletteCursor =
+            (paletteCursor - 1 + currentPaletteItems.length) % currentPaletteItems.length;
+        }
+        islandEl.querySelectorAll(".palette-row").forEach((r, i) => {
+          const active = i === paletteCursor;
+          r.classList.toggle("palette-row--active", active);
+          r.setAttribute("aria-selected", String(active));
+        });
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        const item = currentPaletteItems[paletteCursor];
+        if (item) void item.run();
       }
     }
-    return;
-  }
+  });
+}
 
-  if (
-    islandState !== "expanded" ||
-    editingLabelSlot !== null ||
-    isTypingTarget(e.target)
-  ) {
-    return;
-  }
-
-  if (e.key === "Tab") {
-    e.preventDefault();
-    const list = moreTransformsOpen ? ALL_TRANSFORM_MODES : TRANSFORM_MODES;
-    const cur = Math.max(0, list.indexOf(activeTransform));
-    const delta = e.shiftKey ? -1 : 1;
-    const next = list[(cur + delta + list.length) % list.length];
-    await setTransformMode(next);
-    return;
-  }
-
-  if (/^[1-9]$/.test(e.key) || /^Numpad[1-9]$/.test(e.code)) {
-    e.preventDefault();
-    const digit = e.code.startsWith("Numpad") ? Number(e.code.slice(6)) : Number(e.key);
-    const idx = digit - 1;
-    if (e.shiftKey || stashArmed) {
-      await handleStashSlot(idx);
-    } else {
-      await handlePasteSlot(idx);
-    }
-    return;
-  }
-
-  if (e.key === "q" || e.key === "Q") {
-    e.preventDefault();
-    if (e.shiftKey) {
-      await handleEnqueueStaged();
-    } else {
-      await handlePopZipper();
-    }
-    return;
-  }
-
-  if (e.key === "s" || e.key === "S") {
-    e.preventDefault();
-    stashArmed = !stashArmed;
-    render();
-    return;
-  }
-
-  if (["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(e.key)) {
-    e.preventDefault();
-    const row = Math.floor(focusedSlot / 3);
-    const col = focusedSlot % 3;
-    const nextRow =
-      e.key === "ArrowDown" ? (row + 1) % 3 : e.key === "ArrowUp" ? (row + 2) % 3 : row;
-    const nextCol =
-      e.key === "ArrowRight" ? (col + 1) % 3 : e.key === "ArrowLeft" ? (col + 2) % 3 : col;
-    focusedSlot = nextRow * 3 + nextCol;
-    islandEl.querySelectorAll(".keycap--focused").forEach((el) => el.classList.remove("keycap--focused"));
-    islandEl.querySelector(`[data-slot="${focusedSlot}"]`)?.classList.add("keycap--focused");
-    await refreshInspector();
-    return;
-  }
-
-  if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
-    e.preventDefault();
-    if (stashArmed) {
-      await handleStashSlot(focusedSlot);
-    } else {
-      await handlePasteSlot(focusedSlot);
-    }
-  }
+window.addEventListener("keydown", (e) => {
+  void handleAppKeydown(e, {
+    getIslandState: () => islandState,
+    getEditingLabelSlot: () => editingLabelSlot,
+    clearEditingLabelSlot: () => {
+      editingLabelSlot = null;
+    },
+    getStashArmed: () => stashArmed,
+    setStashArmed: (armed) => {
+      stashArmed = armed;
+    },
+    getMoreTransformsOpen: () => moreTransformsOpen,
+    getActiveTransform: () => activeTransform,
+    getFocusedSlot: () => focusedSlot,
+    setFocusedSlot: (slot) => {
+      focusedSlot = slot;
+    },
+    setIslandState,
+    collapseToCompact: async () => {
+      setIslandState("compact");
+      if (inTauri) await bridge.collapseIsland();
+    },
+    setTransformMode,
+    handleStashSlot,
+    handlePasteSlot,
+    handleEnqueueStaged,
+    handlePopZipper,
+    rerender: render,
+    onFocusSlotChanged: async (idx) => {
+      islandEl.querySelectorAll(".keycap--focused").forEach((el) => {
+        el.classList.remove("keycap--focused");
+      });
+      islandEl.querySelector(`[data-slot="${idx}"]`)?.classList.add("keycap--focused");
+      await refreshInspector();
+    },
+  });
 });
 
-// ---------------------------------------------------------------------------
-// Bootstrap
-// ---------------------------------------------------------------------------
-
 async function init(): Promise<void> {
-  [snapshot, transformRegistry] = await Promise.all([
-    bridge.getSnapshot(),
-    bridge.getTransforms(),
-  ]);
-  applyTheme(snapshot.settings.theme);
+  bindRootListeners();
+  [snapshot, transformRegistry] = await Promise.all([bridge.getSnapshot(), bridge.getTransforms()]);
+  applyAppearance(snapshot.settings);
 
   await bridge.onDeckUpdated((next) => {
     snapshot = next;
-    applyTheme(next.settings.theme);
+    applyAppearance(next.settings);
     render();
     syncBurnTicker();
   });
 
   await bridge.onHudMode((mode) => {
-    if (mode === "expanded") {
-      setIslandState("expanded", { resetDial: true });
-    } else if (mode === "settings") {
-      setIslandState("settings");
-    } else {
-      setIslandState("compact");
-    }
+    if (mode === "expanded") setIslandState("expanded", { resetDial: true });
+    else if (mode === "settings") setIslandState("settings");
+    else setIslandState("compact");
   });
 
-  await bridge.onToast((toast) => {
-    showToast(toast);
+  await bridge.onToast((payload) => {
+    toast.show(payload);
   });
 
   if (!inTauri) {
     playground = createPlayground({
       onToggleIsland: () => {
-        if (isPanelOpen(islandState)) {
-          setIslandState("compact");
-        } else {
-          setIslandState("expanded", { resetDial: true });
-        }
+        if (isPanelOpen(islandState)) setIslandState("compact");
+        else setIslandState("expanded", { resetDial: true });
       },
       onStageSample: async (label, content) => {
         if (!bridge.stageDemoClipboard) return;
         snapshot = await bridge.stageDemoClipboard(content);
-        if (islandState !== "expanded") {
-          setIslandState("expanded", { resetDial: true });
-        } else {
-          render();
-        }
-        showToast({
+        if (islandState !== "expanded") setIslandState("expanded", { resetDial: true });
+        else render();
+        toast.show({
           kind: "stash",
           title: `Staged: ${label}`,
           detail: "Click any slot or press Shift+1–9",

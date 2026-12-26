@@ -2,24 +2,37 @@
 
 ## Security & Honest Threat Model
 
-ClipChord is a **local-first, zero-telemetry** desktop utility:
-- **Zero network calls**: No cloud sync, no accounts, no analytics, no built-in HTTP client.
-- **Secret handling (best-effort RAM-only)**: Entries detected as secrets (or manually shielded) are wrapped in `zeroize::Zeroizing<String>`, excluded from `deck.json`, masked across IPC previews, un-lockable past expiry, and cleared from the OS clipboard via SHA-256 match after paste or TTL expiration.
+ClipChord is a **local-first, strictly offline, zero-telemetry** desktop utility:
+- **Zero external network calls**: No cloud sync, no accounts, no analytics, no built-in HTTP client, and **no external font/CDN requests** — `Space Grotesk` and `JetBrains Mono` are bundled locally inside `dist/assets/` via `@fontsource/*`, and `src-tauri/tauri.conf.json` enforces a strict offline CSP (`font-src 'self' data:`).
+- **Multi-layer secret detection**: Combines 13 high-precision credential regex rules (Stripe, OpenAI, Anthropic, GitHub, AWS, Slack, npm, JWT, PEM, Auth headers, credentialed DB URLs, sensitive env keys) with **structured JSON scanning** (bounded depth/budget), **YAML key scanning**, and **CLI credential detection** (`--token=`, `--password`, `curl -u user:pass`), filtering obvious placeholders (`changeme`, `your_api_key`, `<...>`).
+- **Zero-Leak Secret Masking (Screen-Share Mode)**: Toggle **Zero-Leak Secret Masking** in Settings or the Command Palette (`Ctrl/Cmd+K`) to redact *all* secret previews across slots, Zipper Queue, History, and Staged Clipboard to `••••••••••••••••` (zero prefix or suffix leaked).
+- **Secret handling (best-effort RAM-only)**: Secret entries (detected or manually shielded) are wrapped in `zeroize::Zeroizing<String>`, excluded from `deck.json` and JSON exports/imports, masked across IPC previews, un-lockable past expiry, and cleared from the OS clipboard via SHA-256 match after paste or TTL expiration.
 - **Emergency Clear ("Burn All Secrets")**: Available from the System Tray, Settings panel, History view, and Command Palette (`Ctrl/Cmd+K`) to immediately clear all active secrets from slots, queue, history, staged capture, and matching OS clipboard contents.
 - **Least-privilege WebView**: `src-tauri/capabilities/default.json` does not grant JavaScript direct clipboard or global-shortcut permissions.
-- **Private local storage**: Non-secret persistence files (`deck.json`, `settings.json`) are written atomically with `0o600` permissions inside a `0o700` directory on Unix.
+- **Observable, atomic local storage**: Non-secret persistence files (`deck.json`, `settings.json`) are written to unique PID+sequence temp files, synced (`fsync` on file and parent directory on Unix), given `0o600` permissions inside a `0o700` directory, and atomically renamed. Write failures and corrupt-file recoveries are surfaced visibly inside the UI with a **Retry** banner instead of failing silently.
+
+## Secret Data Lifecycle & Copy Map
+
+| Location | Format & Lifetime | Mitigation |
+| --- | --- | --- |
+| `DeckStore` (slots / queue / history / staged) | `zeroize::Zeroizing<String>` in RAM until TTL expiry, clear, or Burn All | Zeroized on drop; never locked against expiry; excluded from `deck.json` & exports |
+| Transform execution buffer | Short-lived Rust `String` during `preview_slot_transform` or paste | Secret previews return redacted placeholders only; plaintext never crosses IPC |
+| WebView DOM / IPC previews | Masked hint (`sk_••••9f2a`) or `••••••••••••••••` (Zero-Leak mode) | No raw secret value enters JavaScript memory |
+| OS clipboard | Plaintext only when user explicitly pastes a secret | SHA-256 matched wipe after 1.5s (auto-paste) or 25s (copy-only), or on Burn All |
+| Disk (`deck.json`, exports) | Never written | Filtered before serialization and defensively re-checked on load/import |
 
 ### Explicit Limitations (Please Read)
 - **No guaranteed memory erasure**: Rust `String` clones, serialization buffers, WebView GC, OS clipboard managers, and swap/hibernation pagefiles may retain temporary copies that user-space apps cannot reliably erase. Do not rely on any clipboard utility as a vault for production master keys.
-- **Pattern-based detection isn't infallible**: High-precision regex detection avoids noisy false positives (like UUIDs/SHAs) but cannot recognize every custom token format. Use the manual **Shield** toggle on any sensitive slot when needed.
-- **Prior OS clipboard exposure**: Another app running on your machine may read a copied secret *before* ClipChord clears the OS clipboard. Clearing only prevents *future* accidental pastes.
+- **Pattern & key-based detection isn't infallible**: High-precision rules avoid noisy false positives (like UUIDs/SHAs) but cannot recognize every custom token format. Use the manual **Shield** toggle on any sensitive slot when needed.
+- **Prior OS clipboard exposure**: Another app or OS clipboard history service running on your machine may read a copied secret *before* ClipChord clears the OS clipboard. Clearing only prevents *future* accidental pastes.
 
 ## Supported Versions
 
 | Version | Supported |
 | --- | --- |
-| `0.2.x` | Yes |
-| `0.1.x` | Security fixes only (upgrade to `0.2.x`) |
+| `0.3.x` | Yes |
+| `0.2.x` | Security fixes only (upgrade to `0.3.x`) |
+| `0.1.x` | End of life (upgrade to `0.3.x`) |
 
 ## Reporting a Vulnerability
 

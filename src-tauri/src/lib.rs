@@ -45,16 +45,45 @@ pub struct AppState {
 }
 
 impl AppState {
-    fn persist_non_secret_deck(&self) {
+    fn persist_non_secret_deck(&self, app: &AppHandle) -> Result<(), String> {
         let persisted = {
             let guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
             guard.to_persisted_deck()
         };
-        let _ = persistence::save_deck(&self.config_dir, &persisted);
+        match persistence::save_deck(&self.config_dir, &persisted) {
+            Ok(()) => {
+                let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.last_persistence_error().is_some() {
+                    guard.set_persistence_error(None);
+                }
+                Ok(())
+            }
+            Err(err) => {
+                {
+                    let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.set_persistence_error(Some(err.clone()));
+                }
+                emit_toast(app, ToastKind::Warn, "Save failed", Some(err.clone()));
+                Err(err)
+            }
+        }
     }
 
-    fn persist_settings(&self, settings: &AppSettings) {
-        let _ = persistence::save_settings(&self.config_dir, settings);
+    fn persist_settings(&self, settings: &AppSettings) -> Result<(), String> {
+        match persistence::save_settings(&self.config_dir, settings) {
+            Ok(()) => {
+                let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.last_persistence_error().is_some() {
+                    guard.set_persistence_error(None);
+                }
+                Ok(())
+            }
+            Err(err) => {
+                let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                guard.set_persistence_error(Some(err.clone()));
+                Err(err)
+            }
+        }
     }
 }
 
@@ -171,7 +200,11 @@ fn schedule_secret_clipboard_wipe(app: AppHandle, expected_hash: [u8; 32], delay
     });
 }
 
-fn register_shortcuts(app: &AppHandle, toggle_chord: &str, pop_chord: &str) -> Vec<ShortcutBindingStatus> {
+fn register_shortcuts(
+    app: &AppHandle,
+    toggle_chord: &str,
+    pop_chord: &str,
+) -> Vec<ShortcutBindingStatus> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
 
@@ -301,7 +334,7 @@ async fn execute_pop_zipper(
         let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
         guard.prepare_pop_zipper(transform)?
     };
-    state.persist_non_secret_deck();
+    let _ = state.persist_non_secret_deck(app);
     state.expiry_notify.notify_one();
     finish_paste_delivery(app, state, prepared, hide_before_paste).await
 }
@@ -338,7 +371,7 @@ fn spawn_expiry_watcher(app: AppHandle) {
                                 state.inner(),
                                 &report.should_clear_clipboard_hashes,
                             );
-                            state.persist_non_secret_deck();
+                            let _ = state.persist_non_secret_deck(&app);
                             emit_deck(&app, state.inner());
                             emit_toast(
                                 &app,
@@ -415,9 +448,13 @@ fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
                     let cloned = app_handle.clone();
                     tauri::async_runtime::spawn(async move {
                         let state = cloned.state::<AppState>();
-                        match execute_pop_zipper(&cloned, state.inner(), TransformMode::Raw, false).await {
+                        match execute_pop_zipper(&cloned, state.inner(), TransformMode::Raw, false)
+                            .await
+                        {
                             Ok(_) => emit_toast(&cloned, ToastKind::Zipper, "Zipper popped", None),
-                            Err(msg) => emit_toast(&cloned, ToastKind::Warn, "Zipper empty", Some(msg)),
+                            Err(msg) => {
+                                emit_toast(&cloned, ToastKind::Warn, "Zipper empty", Some(msg))
+                            }
                         }
                     });
                 }
@@ -457,17 +494,18 @@ fn get_deck_snapshot(state: State<'_, AppState>) -> DeckSnapshot {
 }
 
 #[tauri::command]
-fn refresh_staged_clipboard(app: AppHandle, state: State<'_, AppState>) -> Result<DeckSnapshot, String> {
+fn refresh_staged_clipboard(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<DeckSnapshot, String> {
     let raw = app.clipboard().read_text().map_err(|e| e.to_string());
-    let snap = {
+    {
         let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
         guard.stage_clipboard(raw, now_epoch_ms());
-        guard.snapshot()
-    };
+    }
     state.expiry_notify.notify_one();
-    state.persist_non_secret_deck();
-    let _ = app.emit(EVENT_DECK_UPDATED, &snap);
-    Ok(snap)
+    let _ = state.persist_non_secret_deck(&app);
+    Ok(emit_deck(&app, state.inner()))
 }
 
 #[tauri::command]
@@ -484,7 +522,7 @@ fn commit_staged_to_slot(
     if is_secret {
         state.expiry_notify.notify_one();
     } else {
-        state.persist_non_secret_deck();
+        let _ = state.persist_non_secret_deck(&app);
     }
     Ok(emit_deck(&app, state.inner()))
 }
@@ -502,7 +540,7 @@ fn commit_staged_to_queue(
     if is_secret {
         state.expiry_notify.notify_one();
     } else {
-        state.persist_non_secret_deck();
+        let _ = state.persist_non_secret_deck(&app);
     }
     Ok(emit_deck(&app, state.inner()))
 }
@@ -521,7 +559,7 @@ fn store_slot(
     if is_secret {
         state.expiry_notify.notify_one();
     } else {
-        state.persist_non_secret_deck();
+        let _ = state.persist_non_secret_deck(&app);
     }
     Ok(emit_deck(&app, state.inner()))
 }
@@ -569,7 +607,7 @@ fn toggle_lock_slot(
         let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
         guard.toggle_lock_slot(slot_index)?;
     }
-    state.persist_non_secret_deck();
+    let _ = state.persist_non_secret_deck(&app);
     Ok(emit_deck(&app, state.inner()))
 }
 
@@ -584,7 +622,7 @@ fn toggle_secret_override(
         guard.toggle_secret_override(slot_index, now_epoch_ms())?;
     }
     state.expiry_notify.notify_one();
-    state.persist_non_secret_deck();
+    let _ = state.persist_non_secret_deck(&app);
     Ok(emit_deck(&app, state.inner()))
 }
 
@@ -602,7 +640,7 @@ fn clear_slot(
         clear_clipboard_if_matches(&app, state.inner(), &[hash]);
     }
     state.expiry_notify.notify_one();
-    state.persist_non_secret_deck();
+    let _ = state.persist_non_secret_deck(&app);
     Ok(emit_deck(&app, state.inner()))
 }
 
@@ -614,7 +652,7 @@ fn clear_zipper(app: AppHandle, state: State<'_, AppState>) -> Result<DeckSnapsh
     };
     clear_clipboard_if_matches(&app, state.inner(), &hashes);
     state.expiry_notify.notify_one();
-    state.persist_non_secret_deck();
+    let _ = state.persist_non_secret_deck(&app);
     Ok(emit_deck(&app, state.inner()))
 }
 
@@ -634,7 +672,7 @@ fn set_slot_label(
         let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
         guard.set_slot_label(slot_index, label)?;
     }
-    state.persist_non_secret_deck();
+    let _ = state.persist_non_secret_deck(&app);
     Ok(emit_deck(&app, state.inner()))
 }
 
@@ -688,7 +726,7 @@ fn pin_history_to_slot(
     if is_secret {
         state.expiry_notify.notify_one();
     } else {
-        state.persist_non_secret_deck();
+        let _ = state.persist_non_secret_deck(&app);
     }
     Ok(emit_deck(&app, state.inner()))
 }
@@ -707,7 +745,7 @@ fn delete_history_item(
         clear_clipboard_if_matches(&app, state.inner(), &[hash]);
     }
     state.expiry_notify.notify_one();
-    state.persist_non_secret_deck();
+    let _ = state.persist_non_secret_deck(&app);
     Ok(emit_deck(&app, state.inner()))
 }
 
@@ -719,8 +757,63 @@ fn clear_history(app: AppHandle, state: State<'_, AppState>) -> Result<DeckSnaps
     };
     clear_clipboard_if_matches(&app, state.inner(), &hashes);
     state.expiry_notify.notify_one();
-    state.persist_non_secret_deck();
+    let _ = state.persist_non_secret_deck(&app);
     Ok(emit_deck(&app, state.inner()))
+}
+
+#[tauri::command]
+fn retry_persist_deck(app: AppHandle, state: State<'_, AppState>) -> Result<DeckSnapshot, String> {
+    let res = state.persist_non_secret_deck(&app);
+    let snap = emit_deck(&app, state.inner());
+    match res {
+        Ok(()) => {
+            emit_toast(
+                &app,
+                ToastKind::Stash,
+                "Deck saved",
+                Some("Persisted non-secret items to disk".to_string()),
+            );
+            Ok(snap)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+#[tauri::command]
+fn refresh_paste_capability(app: AppHandle, state: State<'_, AppState>) -> DeckSnapshot {
+    let capability = detect_paste_capability();
+    {
+        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        guard.set_paste_capability(capability);
+    }
+    emit_deck(&app, state.inner())
+}
+
+#[tauri::command]
+fn export_deck_json(state: State<'_, AppState>) -> Result<String, String> {
+    let guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+    guard.export_non_secret_json()
+}
+
+#[tauri::command]
+fn import_deck_json(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    json: String,
+) -> Result<DeckSnapshot, String> {
+    let imported = {
+        let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+        guard.import_non_secret_json(&json)?
+    };
+    let _ = state.persist_non_secret_deck(&app);
+    let snap = emit_deck(&app, state.inner());
+    emit_toast(
+        &app,
+        ToastKind::Stash,
+        format!("Imported {imported} item(s)"),
+        Some("Secrets & locked slots were skipped".to_string()),
+    );
+    Ok(snap)
 }
 
 #[tauri::command]
@@ -749,21 +842,32 @@ fn update_settings(
                 .filter_map(|s| s.error.map(|e| format!("{}: {e}", s.chord)))
                 .collect::<Vec<_>>()
                 .join("; ");
-            return Err(format!("Shortcut registration failed ({err_detail}). Reverted to previous bindings."));
+            return Err(format!(
+                "Shortcut registration failed ({err_detail}). Reverted to previous bindings."
+            ));
         }
         Some(candidate)
     } else {
         None
     };
 
+    if let Err(err) = state.persist_settings(&sanitized) {
+        if shortcuts_changed {
+            let restored = register_shortcuts(&app, &prev.toggle_chord, &prev.pop_chord);
+            let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
+            guard.set_shortcuts(restored);
+        }
+        let _ = emit_deck(&app, state.inner());
+        return Err(format!("Failed to save settings: {err}"));
+    }
+
     {
         let mut guard = state.store.lock().unwrap_or_else(|e| e.into_inner());
-        guard.update_settings(sanitized.clone());
+        guard.update_settings(sanitized);
         if let Some(statuses) = new_statuses {
             guard.set_shortcuts(statuses);
         }
     }
-    state.persist_settings(&sanitized);
     Ok(emit_deck(&app, state.inner()))
 }
 
@@ -795,7 +899,8 @@ pub fn run() {
                 let cloned = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let state = cloned.state::<AppState>();
-                    let _ = execute_pop_zipper(&cloned, state.inner(), TransformMode::Raw, false).await;
+                    let _ =
+                        execute_pop_zipper(&cloned, state.inner(), TransformMode::Raw, false).await;
                 });
             } else {
                 show_hud_mode(app, state.inner(), "expanded", true);
@@ -813,12 +918,21 @@ pub fn run() {
                 .path()
                 .app_config_dir()
                 .unwrap_or_else(|_| PathBuf::from(".clipchord"));
-            let settings = persistence::load_settings(&config_dir);
-            let persisted_deck = persistence::load_deck(&config_dir);
+            let settings_outcome = persistence::load_settings_with_status(&config_dir);
+            let deck_outcome = persistence::load_deck_with_status(&config_dir);
+            let settings = settings_outcome.value;
             let capability = detect_paste_capability();
 
             let mut store = DeckStore::new(settings.clone(), capability);
-            store.load_persisted_deck(persisted_deck);
+            store.load_persisted_deck(deck_outcome.value);
+            if let Some(bak) = deck_outcome
+                .recovered_backup
+                .or(settings_outcome.recovered_backup)
+            {
+                store.set_persistence_error(Some(format!(
+                    "Recovered from corrupt file (backed up to {bak})."
+                )));
+            }
 
             let shortcut_statuses =
                 register_shortcuts(app.handle(), &settings.toggle_chord, &settings.pop_chord);
@@ -879,6 +993,10 @@ pub fn run() {
             pin_history_to_slot,
             delete_history_item,
             clear_history,
+            retry_persist_deck,
+            refresh_paste_capability,
+            export_deck_json,
+            import_deck_json,
             update_settings,
             collapse_island,
             hide_hud,

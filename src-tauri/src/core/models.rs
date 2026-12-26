@@ -104,6 +104,10 @@ pub struct AppSettings {
     pub paste_delay_ms: u64,
     pub auto_paste: bool,
     pub theme: ThemeMode,
+    #[serde(default)]
+    pub strict_secret_mask: bool,
+    #[serde(default)]
+    pub reduced_motion: bool,
 }
 
 impl Default for AppSettings {
@@ -115,6 +119,8 @@ impl Default for AppSettings {
             paste_delay_ms: DEFAULT_PASTE_DELAY_MS,
             auto_paste: true,
             theme: ThemeMode::Dark,
+            strict_secret_mask: false,
+            reduced_motion: false,
         }
     }
 }
@@ -252,6 +258,8 @@ pub struct DeckSnapshot {
     pub shortcuts: Vec<ShortcutBindingStatus>,
     pub secret_count: usize,
     pub next_expiry_ms: Option<u64>,
+    #[serde(default)]
+    pub last_persistence_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

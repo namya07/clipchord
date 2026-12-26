@@ -1,39 +1,11 @@
-export type ContentKind =
-  | "SECRET"
-  | "JSON"
-  | "URL"
-  | "EMAIL"
-  | "CMD"
-  | "CODE"
-  | "TEXT";
+export type ContentKind = "SECRET" | "JSON" | "URL" | "EMAIL" | "CMD" | "CODE" | "TEXT";
 
 export type TransformMode =
-  | "RAW"
-  | "TS"
-  | "ENV"
-  | "1-LINE"
-  | "CASE"
-  | "FMT"
-  | "ZOD"
-  | "YAML"
-  | "B64"
-  | "URL";
+  "RAW" | "TS" | "ENV" | "1-LINE" | "CASE" | "FMT" | "ZOD" | "YAML" | "B64" | "URL";
 
-export const TRANSFORM_MODES: TransformMode[] = [
-  "RAW",
-  "TS",
-  "ENV",
-  "1-LINE",
-  "CASE",
-];
+export const TRANSFORM_MODES: TransformMode[] = ["RAW", "TS", "ENV", "1-LINE", "CASE"];
 
-export const EXTENDED_TRANSFORM_MODES: TransformMode[] = [
-  "FMT",
-  "ZOD",
-  "YAML",
-  "B64",
-  "URL",
-];
+export const EXTENDED_TRANSFORM_MODES: TransformMode[] = ["FMT", "ZOD", "YAML", "B64", "URL"];
 
 export const ALL_TRANSFORM_MODES: TransformMode[] = [
   ...TRANSFORM_MODES,
@@ -49,13 +21,7 @@ export interface TransformMeta {
 
 export type ThemeMode = "dark" | "light";
 
-export type IslandState =
-  | "compact"
-  | "toast"
-  | "expanded"
-  | "history"
-  | "palette"
-  | "settings";
+export type IslandState = "compact" | "toast" | "expanded" | "history" | "palette" | "settings";
 
 export type PasteMode = "autoPaste" | "copyOnly";
 
@@ -70,6 +36,8 @@ export interface AppSettings {
   pasteDelayMs: number;
   autoPaste: boolean;
   theme: ThemeMode;
+  strictSecretMask: boolean;
+  reducedMotion: boolean;
 }
 
 export interface SlotView {
@@ -132,6 +100,7 @@ export interface DeckSnapshot {
   shortcuts: ShortcutBindingStatus[];
   secretCount: number;
   nextExpiryMs: number | null;
+  lastPersistenceError: string | null;
 }
 
 export interface TransformResult {

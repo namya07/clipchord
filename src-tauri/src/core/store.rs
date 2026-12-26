@@ -9,7 +9,8 @@ use super::models::{
     StagedClipboardView, TransformMode, TransformResult, MAX_HISTORY_LEN, MAX_LABEL_CHARS,
     MAX_PAYLOAD_BYTES, MAX_QUEUE_LEN, SLOT_COUNT,
 };
-use super::secrets::{build_preview, classify_content, detect_secret, sha256_bytes};
+use super::persistence::migrate_deck;
+use super::secrets::{build_preview_with_mode, classify_content, detect_secret, sha256_bytes};
 use super::transforms::apply_transform;
 
 pub fn now_epoch_ms() -> u64 {
@@ -57,6 +58,7 @@ pub struct DeckStore {
     paste_capability: PasteCapability,
     shortcuts: Vec<ShortcutBindingStatus>,
     last_secret_clipboard_hash: Option<[u8; 32]>,
+    last_persistence_error: Option<String>,
     next_id: u64,
 }
 
@@ -71,8 +73,17 @@ impl DeckStore {
             paste_capability,
             shortcuts: Vec::new(),
             last_secret_clipboard_hash: None,
+            last_persistence_error: None,
             next_id: 1,
         }
+    }
+
+    pub fn set_persistence_error(&mut self, err: Option<String>) {
+        self.last_persistence_error = err;
+    }
+
+    pub fn last_persistence_error(&self) -> Option<&str> {
+        self.last_persistence_error.as_deref()
     }
 
     pub fn settings(&self) -> &AppSettings {
@@ -170,7 +181,11 @@ impl DeckStore {
         if raw.trim().is_empty() || raw.len() > MAX_PAYLOAD_BYTES {
             return false;
         }
-        if let Some(pos) = self.history.iter().position(|h| h.content.as_str() == raw.as_str()) {
+        if let Some(pos) = self
+            .history
+            .iter()
+            .position(|h| h.content.as_str() == raw.as_str())
+        {
             if let Some(mut existing) = self.history.remove(pos) {
                 existing.created_at_ms = now_ms;
                 if existing.is_secret {
@@ -195,7 +210,11 @@ impl DeckStore {
     }
 
     /// Snapshot current OS clipboard text once into RAM to eliminate preview-vs-commit races.
-    pub fn stage_clipboard(&mut self, text_result: Result<String, String>, now_ms: u64) -> StagedClipboardView {
+    pub fn stage_clipboard(
+        &mut self,
+        text_result: Result<String, String>,
+        now_ms: u64,
+    ) -> StagedClipboardView {
         let capture_id = self.alloc_id();
         let capture = match text_result {
             Ok(raw) if raw.trim().is_empty() => StagedCapture {
@@ -249,11 +268,8 @@ impl DeckStore {
             },
         };
 
-        let staged_text_for_history = capture
-            .content
-            .as_ref()
-            .map(|z| z.to_string());
-        let view = staged_to_view(&capture);
+        let staged_text_for_history = capture.content.as_ref().map(|z| z.to_string());
+        let view = staged_to_view(&capture, self.settings.strict_secret_mask);
         self.staged = Some(capture);
         if let Some(txt) = staged_text_for_history {
             self.record_history(txt, now_ms);
@@ -273,7 +289,10 @@ impl DeckStore {
     ) -> Result<bool, String> {
         validate_slot_index(slot_index)?;
         if self.slots[slot_index].as_ref().is_some_and(|s| s.locked) {
-            return Err(format!("Slot {} is locked. Unlock before overwriting.", slot_index + 1));
+            return Err(format!(
+                "Slot {} is locked. Unlock before overwriting.",
+                slot_index + 1
+            ));
         }
         let content = self
             .staged
@@ -317,7 +336,10 @@ impl DeckStore {
     ) -> Result<bool, String> {
         validate_slot_index(slot_index)?;
         if self.slots[slot_index].as_ref().is_some_and(|s| s.locked) {
-            return Err(format!("Slot {} is locked. Unlock before overwriting.", slot_index + 1));
+            return Err(format!(
+                "Slot {} is locked. Unlock before overwriting.",
+                slot_index + 1
+            ));
         }
         let entry = self.make_entry(content.clone(), None, now_ms, false, false)?;
         let is_secret = entry.is_secret;
@@ -376,7 +398,10 @@ impl DeckStore {
     ) -> Result<bool, String> {
         validate_slot_index(slot_index)?;
         if self.slots[slot_index].as_ref().is_some_and(|s| s.locked) {
-            return Err(format!("Slot {} is locked. Unlock before overwriting.", slot_index + 1));
+            return Err(format!(
+                "Slot {} is locked. Unlock before overwriting.",
+                slot_index + 1
+            ));
         }
         let content = self
             .history
@@ -416,13 +441,19 @@ impl DeckStore {
             .as_mut()
             .ok_or_else(|| format!("Slot {} is empty.", slot_index + 1))?;
         if slot.is_secret {
-            return Err("Secret slots cannot be locked (auto-burn always takes precedence).".to_string());
+            return Err(
+                "Secret slots cannot be locked (auto-burn always takes precedence).".to_string(),
+            );
         }
         slot.locked = !slot.locked;
         Ok(slot.locked)
     }
 
-    pub fn toggle_secret_override(&mut self, slot_index: usize, now_ms: u64) -> Result<bool, String> {
+    pub fn toggle_secret_override(
+        &mut self,
+        slot_index: usize,
+        now_ms: u64,
+    ) -> Result<bool, String> {
         validate_slot_index(slot_index)?;
         let slot = self.slots[slot_index]
             .as_mut()
@@ -436,7 +467,8 @@ impl DeckStore {
             slot.kind = ContentKind::Secret;
             slot.locked = false;
             slot.ttl_seconds = Some(self.settings.secret_ttl_seconds);
-            slot.expires_at_ms = Some(now_ms.saturating_add(self.settings.secret_ttl_seconds * 1000));
+            slot.expires_at_ms =
+                Some(now_ms.saturating_add(self.settings.secret_ttl_seconds * 1000));
         } else {
             slot.secret_type = None;
             slot.kind = classify_content(&slot.content, false);
@@ -500,7 +532,10 @@ impl DeckStore {
                 fallback_reason: if applied {
                     None
                 } else {
-                    Some(format!("{} transform does not apply to this secret.", mode.as_label()))
+                    Some(format!(
+                        "{} transform does not apply to this secret.",
+                        mode.as_label()
+                    ))
                 },
                 warning: Some("Secret stays masked inside Rust memory.".to_string()),
             });
@@ -666,15 +701,28 @@ impl DeckStore {
     }
 
     pub fn snapshot(&self) -> DeckSnapshot {
+        let strict = self.settings.strict_secret_mask;
         let slots: Vec<Option<SlotView>> = self
             .slots
             .iter()
             .enumerate()
-            .map(|(index, entry_opt)| entry_opt.as_ref().map(|e| entry_to_slot_view(index, e)))
+            .map(|(index, entry_opt)| {
+                entry_opt
+                    .as_ref()
+                    .map(|e| entry_to_slot_view(index, e, strict))
+            })
             .collect();
 
-        let queue: Vec<QueueItemView> = self.queue.iter().map(entry_to_queue_view).collect();
-        let history: Vec<QueueItemView> = self.history.iter().map(entry_to_queue_view).collect();
+        let queue: Vec<QueueItemView> = self
+            .queue
+            .iter()
+            .map(|e| entry_to_queue_view(e, strict))
+            .collect();
+        let history: Vec<QueueItemView> = self
+            .history
+            .iter()
+            .map(|e| entry_to_queue_view(e, strict))
+            .collect();
         let secret_count = self.slots.iter().flatten().filter(|s| s.is_secret).count()
             + self.queue.iter().filter(|q| q.is_secret).count()
             + self.history.iter().filter(|h| h.is_secret).count();
@@ -683,13 +731,81 @@ impl DeckStore {
             slots,
             queue,
             history,
-            staged: self.staged.as_ref().map(staged_to_view),
+            staged: self.staged.as_ref().map(|c| staged_to_view(c, strict)),
             settings: self.settings.clone(),
             paste_capability: self.paste_capability.clone(),
             shortcuts: self.shortcuts.clone(),
             secret_count,
             next_expiry_ms: self.next_expiry_ms(),
+            last_persistence_error: self.last_persistence_error.clone(),
         }
+    }
+
+    /// Export strictly non-secret slots, queue, and history as formatted JSON.
+    pub fn export_non_secret_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(&self.to_persisted_deck())
+            .map_err(|e| format!("Failed to serialize deck export: {e}"))
+    }
+
+    /// Import non-secret deck JSON, migrating schema and skipping secrets and locked slots.
+    pub fn import_non_secret_json(&mut self, raw_json: &str) -> Result<usize, String> {
+        let parsed: PersistedDeck =
+            serde_json::from_str(raw_json).map_err(|e| format!("Invalid deck JSON: {e}"))?;
+        let migrated = migrate_deck(parsed)?;
+        let mut imported = 0usize;
+
+        for (idx, item_opt) in migrated.slots.into_iter().take(SLOT_COUNT).enumerate() {
+            if let Some(item) = item_opt {
+                if self.slots[idx].as_ref().is_some_and(|s| s.locked) {
+                    continue;
+                }
+                if let Ok(entry) = self.make_entry(
+                    item.content,
+                    item.label,
+                    item.created_at_ms,
+                    item.locked,
+                    item.manual_override,
+                ) {
+                    if !entry.is_secret {
+                        self.slots[idx] = Some(entry);
+                        imported += 1;
+                    }
+                }
+            }
+        }
+
+        for item in migrated.history.into_iter().take(MAX_HISTORY_LEN).rev() {
+            if self.history.len() >= MAX_HISTORY_LEN {
+                break;
+            }
+            if detect_secret(&item.content).is_some() {
+                continue;
+            }
+            let exists = self
+                .history
+                .iter()
+                .any(|h| h.content.as_str() == item.content.as_str());
+            if !exists {
+                if let Ok(entry) = self.make_entry(
+                    item.content,
+                    None,
+                    item.created_at_ms,
+                    false,
+                    item.manual_override,
+                ) {
+                    if !entry.is_secret {
+                        self.history.push_front(entry);
+                        imported += 1;
+                    }
+                }
+            }
+        }
+
+        while self.history.len() > MAX_HISTORY_LEN {
+            self.history.pop_back();
+        }
+
+        Ok(imported)
     }
 
     /// Serialize strictly non-secret items for disk persistence.
@@ -835,11 +951,11 @@ fn build_prepared_paste(entry: &ClipEntry, mode: TransformMode, label: String) -
     }
 }
 
-fn entry_to_slot_view(index: usize, entry: &ClipEntry) -> SlotView {
+fn entry_to_slot_view(index: usize, entry: &ClipEntry, strict_mask: bool) -> SlotView {
     SlotView {
         index,
         id: entry.id,
-        preview: build_preview(&entry.content, entry.is_secret),
+        preview: build_preview_with_mode(&entry.content, entry.is_secret, strict_mask),
         label: entry.label.clone(),
         kind: entry.kind,
         locked: entry.locked,
@@ -852,10 +968,10 @@ fn entry_to_slot_view(index: usize, entry: &ClipEntry) -> SlotView {
     }
 }
 
-fn entry_to_queue_view(entry: &ClipEntry) -> QueueItemView {
+fn entry_to_queue_view(entry: &ClipEntry, strict_mask: bool) -> QueueItemView {
     QueueItemView {
         id: entry.id,
-        preview: build_preview(&entry.content, entry.is_secret),
+        preview: build_preview_with_mode(&entry.content, entry.is_secret, strict_mask),
         kind: entry.kind,
         is_secret: entry.is_secret,
         secret_type: entry.secret_type.clone(),
@@ -865,11 +981,11 @@ fn entry_to_queue_view(entry: &ClipEntry) -> QueueItemView {
     }
 }
 
-fn staged_to_view(capture: &StagedCapture) -> StagedClipboardView {
+fn staged_to_view(capture: &StagedCapture, strict_mask: bool) -> StagedClipboardView {
     let preview = capture
         .content
         .as_ref()
-        .map(|c| build_preview(c, capture.is_secret))
+        .map(|c| build_preview_with_mode(c, capture.is_secret, strict_mask))
         .unwrap_or_default();
     StagedClipboardView {
         capture_id: capture.capture_id,
@@ -942,7 +1058,9 @@ mod tests {
     #[test]
     fn manual_secret_override_toggles_shield_and_expiry() {
         let mut store = test_store();
-        store.store_slot(1, "internal-staging-token".to_string(), 1000).unwrap();
+        store
+            .store_slot(1, "internal-staging-token".to_string(), 1000)
+            .unwrap();
         assert!(!store.snapshot().slots[1].as_ref().unwrap().is_secret);
 
         assert!(store.toggle_secret_override(1, 2000).unwrap());
@@ -960,9 +1078,13 @@ mod tests {
     #[test]
     fn zipper_queue_protects_secrets_and_pops_fifo() {
         let mut store = test_store();
-        store.enqueue_raw("client_id_123".to_string(), 1000).unwrap();
+        store
+            .enqueue_raw("client_id_123".to_string(), 1000)
+            .unwrap();
         assert!(store.enqueue_raw(fake_stripe_key(), 1000).unwrap());
-        store.enqueue_raw("https://cb.example.com".to_string(), 1000).unwrap();
+        store
+            .enqueue_raw("https://cb.example.com".to_string(), 1000)
+            .unwrap();
 
         let snap = store.snapshot();
         assert_eq!(snap.queue.len(), 3);
@@ -982,7 +1104,9 @@ mod tests {
         let mut store = test_store();
         store.store_slot(0, fake_stripe_key(), 1_000).unwrap();
         store.enqueue_raw(fake_stripe_key(), 1_000).unwrap();
-        store.store_slot(1, "persistent note".to_string(), 1_000).unwrap();
+        store
+            .store_slot(1, "persistent note".to_string(), 1_000)
+            .unwrap();
 
         assert_eq!(store.next_expiry_ms(), Some(301_000));
         let none = store.expire_due(200_000);
@@ -1005,9 +1129,16 @@ mod tests {
         let view = store.stage_clipboard(Ok("captured value".to_string()), 500);
         assert!(view.empty_reason.is_none());
 
-        assert!(store.commit_staged_to_slot(view.capture_id + 99, 0, 600).is_err());
-        store.commit_staged_to_slot(view.capture_id, 0, 600).unwrap();
-        assert_eq!(store.snapshot().slots[0].as_ref().unwrap().preview, "captured value");
+        assert!(store
+            .commit_staged_to_slot(view.capture_id + 99, 0, 600)
+            .is_err());
+        store
+            .commit_staged_to_slot(view.capture_id, 0, 600)
+            .unwrap();
+        assert_eq!(
+            store.snapshot().slots[0].as_ref().unwrap().preview,
+            "captured value"
+        );
 
         let empty = store.stage_clipboard(Err("image".to_string()), 700);
         assert!(empty.empty_reason.is_some());
@@ -1029,18 +1160,24 @@ mod tests {
         assert_eq!(persisted.queue.len(), 1);
         assert_eq!(persisted.queue[0].content, "safe queued");
         assert_eq!(persisted.history.len(), 2);
-        assert!(persisted.history.iter().all(|h| !h.content.contains("51ABCdef")));
+        assert!(persisted
+            .history
+            .iter()
+            .all(|h| !h.content.contains("51ABCdef")));
     }
 
     #[test]
     fn json_snapshot_serializes_with_camel_case_contract() {
         let mut store = test_store();
-        store.store_slot(0, r#"{"hello":"world"}"#.to_string(), 1234).unwrap();
+        store
+            .store_slot(0, r#"{"hello":"world"}"#.to_string(), 1234)
+            .unwrap();
         let json = serde_json::to_value(store.snapshot()).unwrap();
         assert!(json.get("pasteCapability").is_some());
         assert!(json.get("secretCount").is_some());
         assert!(json.get("nextExpiryMs").is_some());
         assert!(json.get("history").is_some());
+        assert!(json.get("lastPersistenceError").is_some());
         assert!(json["slots"][0].get("createdAtMs").is_some());
         assert!(json["slots"][0].get("isSecret").is_some());
         assert!(json["slots"][0].get("label").is_some());
@@ -1055,12 +1192,16 @@ mod tests {
             paste_delay_ms: 9999,
             auto_paste: true,
             theme: super::super::models::ThemeMode::Light,
+            strict_secret_mask: true,
+            reduced_motion: true,
         }
         .sanitized();
         assert!(!s.toggle_chord.is_empty());
         assert_eq!(s.pop_chord, "Ctrl+Alt+Z");
         assert_eq!(s.secret_ttl_seconds, 30);
         assert_eq!(s.paste_delay_ms, 500);
+        assert!(s.strict_secret_mask);
+        assert!(s.reduced_motion);
     }
 
     #[test]
@@ -1130,13 +1271,129 @@ mod tests {
     #[test]
     fn set_slot_label_sanitizes_and_clamps() {
         let mut store = test_store();
-        store.store_slot(0, "https://api.example.com".to_string(), 1000).unwrap();
+        store
+            .store_slot(0, "https://api.example.com".to_string(), 1000)
+            .unwrap();
         let saved = store
             .set_slot_label(0, Some("  API\nEndpoint Very Long Name Here  ".to_string()))
             .unwrap();
         assert_eq!(saved.as_deref().unwrap().chars().count(), MAX_LABEL_CHARS);
         assert!(!saved.as_deref().unwrap().contains('\n'));
-        assert!(store.set_slot_label(0, Some("   ".to_string())).unwrap().is_none());
+        assert!(store
+            .set_slot_label(0, Some("   ".to_string()))
+            .unwrap()
+            .is_none());
         assert!(store.set_slot_label(5, Some("Empty".to_string())).is_err());
+    }
+
+    #[test]
+    fn strict_secret_mask_redacts_slots_queue_history_and_staged() {
+        let mut store = test_store();
+        let secret = fake_stripe_key();
+        store.store_slot(0, secret.clone(), 1000).unwrap();
+        store.enqueue_raw(secret.clone(), 1000).unwrap();
+        store.stage_clipboard(Ok(secret), 1000);
+
+        let mut next = store.settings().clone();
+        next.strict_secret_mask = true;
+        store.update_settings(next);
+
+        let snap = store.snapshot();
+        assert_eq!(snap.slots[0].as_ref().unwrap().preview, "••••••••••••••••");
+        assert_eq!(snap.queue[0].preview, "••••••••••••••••");
+        assert_eq!(snap.history[0].preview, "••••••••••••••••");
+        assert_eq!(snap.staged.as_ref().unwrap().preview, "••••••••••••••••");
+    }
+
+    #[test]
+    fn export_and_import_exclude_secrets_and_respect_locks() {
+        let mut src = test_store();
+        let secret = fake_stripe_key();
+        src.store_slot(0, "SELECT 1;".to_string(), 100).unwrap();
+        src.store_slot(1, secret.clone(), 100).unwrap();
+        src.record_history("docker ps".to_string(), 200);
+        let exported = src.export_non_secret_json().unwrap();
+        assert!(!exported.contains(&secret));
+
+        // Inject a secret maliciously into JSON to ensure import drops it defensively.
+        let mut parsed: PersistedDeck = serde_json::from_str(&exported).unwrap();
+        parsed.slots[2] = Some(PersistedEntry {
+            content: secret,
+            label: None,
+            locked: false,
+            manual_override: false,
+            created_at_ms: 300,
+        });
+        let tampered = serde_json::to_string(&parsed).unwrap();
+
+        let mut dst = test_store();
+        dst.store_slot(0, "KEEP LOCKED".to_string(), 100).unwrap();
+        dst.toggle_lock_slot(0).unwrap();
+        let count = dst.import_non_secret_json(&tampered).unwrap();
+        assert!(count >= 1);
+        assert_eq!(
+            dst.snapshot().slots[0].as_ref().unwrap().preview,
+            "KEEP LOCKED"
+        );
+        assert!(dst.snapshot().slots[1].is_none());
+        assert!(dst.snapshot().slots[2].is_none());
+        assert_eq!(dst.snapshot().secret_count, 0);
+        assert!(dst
+            .snapshot()
+            .history
+            .iter()
+            .any(|h| h.preview == "docker ps"));
+    }
+
+    #[test]
+    fn surfaces_persistence_error_and_expiry_during_preview() {
+        let mut store = test_store();
+        store.set_persistence_error(Some("disk full".to_string()));
+        assert_eq!(
+            store.snapshot().last_persistence_error.as_deref(),
+            Some("disk full")
+        );
+        store.set_persistence_error(None);
+        assert_eq!(store.snapshot().last_persistence_error, None);
+
+        let secret = fake_stripe_key();
+        store.store_slot(0, secret, 1000).unwrap();
+        let preview = store.preview_slot_transform(0, TransformMode::Raw).unwrap();
+        assert!(preview.redacted);
+
+        let report = store.expire_due(1000 + 300_000);
+        assert_eq!(report.burned_slots, 1);
+        assert!(store.preview_slot_transform(0, TransformMode::Raw).is_err());
+        assert!(store.prepare_paste_slot(0, TransformMode::Raw).is_err());
+    }
+
+    #[test]
+    fn concurrent_store_access_remains_consistent() {
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+
+        let shared = Arc::new(Mutex::new(test_store()));
+        let mut handles = Vec::new();
+        for t in 0..4 {
+            let s = Arc::clone(&shared);
+            handles.push(thread::spawn(move || {
+                for i in 0..25 {
+                    let mut g = s.lock().unwrap();
+                    let _ = g.record_history(format!("thread-{t}-item-{i}"), 1000 + i);
+                    if i % 5 == 0 {
+                        let _ = g.store_slot(t % SLOT_COUNT, fake_stripe_key(), 1000 + i);
+                    }
+                    if i % 7 == 0 {
+                        let _ = g.burn_all_secrets();
+                    }
+                    let _ = g.snapshot();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let guard = shared.lock().unwrap();
+        assert!(guard.snapshot().history.len() <= MAX_HISTORY_LEN);
     }
 }

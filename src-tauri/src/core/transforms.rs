@@ -149,8 +149,9 @@ impl TsBuilder {
     ) -> String {
         let name = self.alloc_name(suggested_name);
         if depth > MAX_TS_DEPTH {
-            self.interfaces
-                .push(format!("export interface {name} {{\n  [key: string]: unknown;\n}}"));
+            self.interfaces.push(format!(
+                "export interface {name} {{\n  [key: string]: unknown;\n}}"
+            ));
             return name;
         }
 
@@ -289,7 +290,10 @@ fn to_pascal_ident(raw: &str) -> String {
 fn transform_json_to_ts(input: &str) -> TransformResult {
     let trimmed = input.trim();
     if trimmed.is_empty() {
-        return fail(TransformMode::Ts, "Input is empty; expected a JSON object or array.");
+        return fail(
+            TransformMode::Ts,
+            "Input is empty; expected a JSON object or array.",
+        );
     }
     let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
         return fail(TransformMode::Ts, "Input is not valid JSON.");
@@ -299,7 +303,12 @@ fn transform_json_to_ts(input: &str) -> TransformResult {
     let output = match value {
         Value::Object(map) => {
             builder.build_object_interface("Root", &[&map], 0);
-            builder.interfaces.into_iter().rev().collect::<Vec<_>>().join("\n\n")
+            builder
+                .interfaces
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n\n")
         }
         Value::Array(items) => {
             if items.is_empty() {
@@ -367,9 +376,9 @@ fn sanitize_env_key(raw: &str) -> String {
 
 fn format_env_value(raw: &str) -> String {
     let needs_quotes = raw.is_empty()
-        || raw.chars().any(|c| {
-            c.is_whitespace() || matches!(c, '#' | '$' | '"' | '\'' | '\\' | ';' | '=')
-        });
+        || raw
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '#' | '$' | '"' | '\'' | '\\' | ';' | '='));
     if !needs_quotes {
         return raw.to_string();
     }
@@ -416,10 +425,7 @@ fn parse_env_line_pair(line: &str) -> Option<(String, String)> {
     if let Some(eq_idx) = trimmed.find('=') {
         let key_part = trimmed[..eq_idx].trim();
         let val_part = trimmed[eq_idx + 1..].trim();
-        if !key_part.is_empty()
-            && !key_part.contains(' ')
-            && !key_part.contains("://")
-        {
+        if !key_part.is_empty() && !key_part.contains(' ') && !key_part.contains("://") {
             let unquoted = strip_matching_quotes(val_part);
             return Some((sanitize_env_key(key_part), unquoted.to_string()));
         }
@@ -457,7 +463,10 @@ fn strip_matching_quotes(s: &str) -> &str {
 fn transform_to_env(input: &str) -> TransformResult {
     let trimmed = input.trim();
     if trimmed.is_empty() {
-        return fail(TransformMode::Env, "Input is empty; expected a JSON object or key/value pairs.");
+        return fail(
+            TransformMode::Env,
+            "Input is empty; expected a JSON object or key/value pairs.",
+        );
     }
 
     let mut pairs: Vec<(String, String)> = Vec::new();
@@ -465,7 +474,10 @@ fn transform_to_env(input: &str) -> TransformResult {
         if let Value::Object(_) = value {
             flatten_json_env("", &value, &mut pairs);
         } else {
-            return fail(TransformMode::Env, "ENV transform requires a JSON object or key/value lines.");
+            return fail(
+                TransformMode::Env,
+                "ENV transform requires a JSON object or key/value lines.",
+            );
         }
     } else {
         for line in trimmed.lines() {
@@ -689,7 +701,10 @@ fn transform_case_tokens(input: &str) -> TransformResult {
         // Preserve URLs intact.
         let rest: String = chars[i..chars.len().min(i + 8)].iter().collect();
         if rest.starts_with("http://") || rest.starts_with("https://") {
-            while i < chars.len() && !chars[i].is_whitespace() && !matches!(chars[i], ',' | ';' | ')' | ']') {
+            while i < chars.len()
+                && !chars[i].is_whitespace()
+                && !matches!(chars[i], ',' | ';' | ')' | ']')
+            {
                 out.push(chars[i]);
                 i += 1;
             }
@@ -828,7 +843,10 @@ fn zod_object(objects: &[&Map<String, Value>], depth: usize) -> String {
 fn transform_json_to_zod(input: &str) -> TransformResult {
     let trimmed = input.trim();
     if trimmed.is_empty() {
-        return fail(TransformMode::Zod, "Input is empty; expected a JSON object or array.");
+        return fail(
+            TransformMode::Zod,
+            "Input is empty; expected a JSON object or array.",
+        );
     }
     let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
         return fail(TransformMode::Zod, "Input is not valid JSON.");
@@ -1015,8 +1033,7 @@ fn transform_json_to_yaml(input: &str) -> TransformResult {
 // B64: Pure-Rust Base64 encode / decode (auto-detects valid Base64)
 // ---------------------------------------------------------------------------
 
-const B64_ALPHABET: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const B64_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 fn b64_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -1206,7 +1223,8 @@ mod tests {
 
     #[test]
     fn ts_generates_interface_for_nested_json_object() {
-        let input = r#"{"user_id": 42, "content-type": "json", "meta": {"active": true}, "tags": []}"#;
+        let input =
+            r#"{"user_id": 42, "content-type": "json", "meta": {"active": true}, "tags": []}"#;
         let res = apply_transform(input, TransformMode::Ts);
         assert!(res.applied);
         assert!(res.output.contains("export interface Root"));
@@ -1244,7 +1262,8 @@ mod tests {
 
     #[test]
     fn env_flattens_nested_json_and_escapes_injection_chars() {
-        let input = r#"{"db": {"host": "localhost", "note": "line1\nINJECT=true"}, "cost": "$10 #promo"}"#;
+        let input =
+            r#"{"db": {"host": "localhost", "note": "line1\nINJECT=true"}, "cost": "$10 #promo"}"#;
         let res = apply_transform(input, TransformMode::Env);
         assert!(res.applied);
         assert!(res.output.contains("DB_HOST=localhost"));
@@ -1282,7 +1301,10 @@ mod tests {
 
     #[test]
     fn case_converts_snake_and_camel_with_acronyms_and_digits() {
-        let snake = apply_transform("SELECT user_id, api_v2_url FROM user_profiles;", TransformMode::Case);
+        let snake = apply_transform(
+            "SELECT user_id, api_v2_url FROM user_profiles;",
+            TransformMode::Case,
+        );
         assert!(snake.applied);
         assert_eq!(snake.output, "SELECT userId, apiV2Url FROM userProfiles;");
 
@@ -1327,7 +1349,9 @@ mod tests {
         let input = r#"[{"id": 1, "meta": {"ok": true}}, {"id": 2, "note": "hi"}]"#;
         let res = apply_transform(input, TransformMode::Zod);
         assert!(res.applied);
-        assert!(res.output.contains("export const RootSchema = z.array(z.object({"));
+        assert!(res
+            .output
+            .contains("export const RootSchema = z.array(z.object({"));
         assert!(res.output.contains("id: z.number(),"));
         assert!(res.output.contains("meta: z.object({"));
         assert!(res.output.contains("note: z.string().optional(),"));
@@ -1335,7 +1359,8 @@ mod tests {
 
     #[test]
     fn yaml_converts_nested_json_with_quoting() {
-        let input = r#"{"name": "clipchord", "flag": "true", "db": {"port": 5432}, "tags": ["a", "b"]}"#;
+        let input =
+            r#"{"name": "clipchord", "flag": "true", "db": {"port": 5432}, "tags": ["a", "b"]}"#;
         let res = apply_transform(input, TransformMode::Yaml);
         assert!(res.applied);
         assert!(res.output.contains("name: clipchord"));
@@ -1364,5 +1389,38 @@ mod tests {
         let dec = apply_transform(&enc.output, TransformMode::Url);
         assert!(dec.applied);
         assert_eq!(dec.output, "hello world?a=1&b=2");
+    }
+
+    #[test]
+    fn handles_unicode_nested_yaml_and_malformed_base64() {
+        let unicode_json = r#"{"café_name":"latte","naïve":{"count":2}}"#;
+        let ts = apply_transform(unicode_json, TransformMode::Ts);
+        assert!(ts.applied);
+        assert!(ts.output.contains("café_name") || ts.output.contains("interface Root"));
+
+        let zod = apply_transform(unicode_json, TransformMode::Zod);
+        assert!(zod.applied);
+
+        let deep_json = r#"{"a":{"b":{"c":{"d":"value: with colon"}}}}"#;
+        let yaml = apply_transform(deep_json, TransformMode::Yaml);
+        assert!(yaml.applied);
+        assert!(yaml.output.contains("d: \"value: with colon\""));
+
+        let env = apply_transform(deep_json, TransformMode::Env);
+        assert!(env.applied);
+        assert!(env.output.contains("A_B_C_D="));
+
+        // Malformed Base64 should fall back to encoding rather than panicking or corrupting.
+        let bad_b64 = apply_transform("!!!not-base64===", TransformMode::B64);
+        assert!(bad_b64.applied);
+        assert_ne!(bad_b64.output, "!!!not-base64===");
+
+        let reserved_url = "https://example.com/search?q=a b&tag=c#top";
+        let encoded = apply_transform(reserved_url, TransformMode::Url);
+        assert!(encoded.applied);
+        assert!(encoded.output.contains("%3F"));
+        assert!(encoded.output.contains("%23"));
+        let decoded = apply_transform(&encoded.output, TransformMode::Url);
+        assert_eq!(decoded.output, reserved_url);
     }
 }

@@ -1936,6 +1936,237 @@ body.is-island-open .playground {
   text-overflow: ellipsis;
 }
 
+/* ==========================================================================
+   6. v0.3 Hardware Materiality, Accessibility & Craftsmanship Upgrade
+   ========================================================================== */
+
+html[data-theme="dark"] {
+  --focus-ring: rgba(244, 245, 247, 0.45);
+  --grain-opacity: 0.028;
+  --cap-top-bevel: rgba(255, 255, 255, 0.11);
+  --cap-bottom-wall: rgba(0, 0, 0, 0.55);
+}
+
+html[data-theme="light"] {
+  --focus-ring: rgba(17, 19, 24, 0.36);
+  --grain-opacity: 0.02;
+  --cap-top-bevel: rgba(255, 255, 255, 0.96);
+  --cap-bottom-wall: rgba(15, 23, 42, 0.1);
+}
+
+/* Bead-blasted anodized aluminum / matte ceramic micro-grain (100% offline SVG) */
+.island::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  opacity: var(--grain-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+}
+
+/* Tactile concave keycap lighting & machined recessed empty sockets */
+.keycap:not(.keycap--empty) {
+  box-shadow:
+    0 2px 0 var(--cap-bottom-wall),
+    0 6px 14px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 var(--cap-top-bevel),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.08);
+}
+
+html[data-theme="light"] .keycap:not(.keycap--empty) {
+  box-shadow:
+    0 2px 0 #d4d9e2,
+    0 4px 10px rgba(15, 23, 42, 0.055),
+    inset 0 1px 0 #ffffff,
+    inset 0 -1px 0 rgba(15, 23, 42, 0.04);
+}
+
+.keycap--empty {
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.14);
+}
+
+html[data-theme="light"] .keycap--empty {
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+/* Recessed header icon rail */
+.icon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--well);
+  border: 1px solid var(--well-border);
+}
+
+.icon-btn--bare {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+}
+
+.icon-btn--bare:hover {
+  background: var(--chip-bg);
+  border-color: var(--chip-border);
+  transform: none;
+}
+
+.mini-action--icon-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cap-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cap-status svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* Color-independent lock & secret glyphs visible at rest */
+.cap-status-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.9;
+}
+
+.cap-status-glyph svg {
+  width: 10px;
+  height: 10px;
+}
+
+.cap-status-glyph--locked {
+  color: var(--led-sage);
+}
+
+.cap-status-glyph--secret {
+  color: var(--led-vermilion);
+}
+
+.pill-badge--secret svg {
+  width: 9.5px;
+  height: 9.5px;
+}
+
+/* Persistence warning strip (only rendered when disk write/recovery needs attention) */
+.persist-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px 5px 10px;
+  border-radius: 10px;
+  background: var(--led-vermilion-soft);
+  border: 1px solid var(--well-border);
+  color: var(--led-vermilion);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.persist-banner-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.persist-banner-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer--expanded:has(.persist-banner) {
+  gap: 7px;
+  padding: 12px 16px 12px;
+}
+
+.layer--expanded:has(.persist-banner) .keycap-grid {
+  grid-template-rows: repeat(3, 81px);
+  gap: 7px;
+}
+
+/* Consistent theme-matched scrollbar inside Settings */
+.settings-grid {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ink-dim) transparent;
+  padding-right: 4px;
+}
+
+.settings-grid::-webkit-scrollbar {
+  width: 6px;
+}
+
+.settings-grid::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.settings-grid::-webkit-scrollbar-thumb {
+  background: var(--ink-dim);
+  border-radius: 999px;
+}
+
+.setting-inline-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Keyboard-accessible high-contrast neutral focus rings */
+button:focus-visible,
+input:not(.search-input):focus-visible,
+textarea:focus-visible,
+.keycap:focus-visible,
+.layer--compact:focus-visible,
+.search-well:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.search-input:focus-visible {
+  outline: none;
+}
+
+/* Playground typographic & chrome polish */
+.pg-hero h1 {
+  letter-spacing: -0.035em;
+}
+
+.pg-source-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--well);
+  border: 1px solid var(--well-border);
+  font-size: 10px;
+  color: var(--ink-secondary);
+}
+
+.pg-stats {
+  font-size: 10px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

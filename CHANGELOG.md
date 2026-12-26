@@ -5,6 +5,23 @@ All notable changes to **ClipChord** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-26
+
+### Added
+- **Zero-Leak Secret Masking (Screen-Share Mode)**: Optional toggle in Settings and Command Palette (`Ctrl/Cmd+K`) to render every secret preview across slots, Zipper Queue, History, and Staged Clipboard as `••••••••••••••••`.
+- **Structured Secret Detection**: Extended `secrets.rs` (and browser preview parity) with bounded JSON key scanning, YAML key scanning, and CLI credential detection (`--token=`, `--password`, `curl -u user:pass`) with placeholder filtering.
+- **Observable Atomic Persistence & Migrations**: Unique PID+sequence temp files with Unix directory `fsync`, explicit `schemaVersion: 1 → 2` migration, non-clobbering timestamped `.corrupt.*.bak` backups, UI warning banner with **Retry**, and atomic settings persistence with shortcut rollback on save failure.
+- **Non-Secret Deck Export/Import**: Download and restore non-secret slots and history JSON directly from Settings or Command Palette (secrets and locked slots are defensively skipped).
+- **Live Paste Permission Re-Check**: Inline **Re-check** action in Settings (`refresh_paste_capability`) for macOS Accessibility grants without restarting.
+- **Frontend Test & Lint Tooling**: Added Vitest (`happy-dom`) unit/contract test suites (18 tests) and Biome v2 linting/formatting via `npm run check`.
+- **Cross-Platform CI Matrix**: Upgraded GitHub Actions to `actions/checkout@v6` and `actions/setup-node@v6`, added `cargo fmt --check` and `npm run check`, and added native `macos-latest` and `windows-latest` test & Clippy jobs on every push.
+
+### Changed
+- **Strictly Offline Fonts & CSP**: Removed external Google Fonts links from `index.html`, bundled `@fontsource/space-grotesk` and `@fontsource/jetbrains-mono` locally inside `dist/assets/`, and locked `tauri.conf.json` CSP to `font-src 'self' data:`.
+- **Modular Vanilla TS Architecture**: Decomposed the monolithic `main.ts` into `src/views/`, `src/bridge/`, `src/state.ts`, `src/keyboard.ts`, `src/toast.ts`, and `src/icons.ts` with single root event delegation and targeted list updates that preserve search input focus and caret position.
+- **Hardware UI & Accessibility Upgrade**: Added offline micro-grain chassis texture, concave keycap bevel lighting, recessed header icon rail, color-independent resting lock/shield glyphs, high-contrast neutral `:focus-visible` rings, ARIA roles, themed Settings scrollbars, an in-app **Reduced Motion** switch, and refreshed `playground.ts` with live line/char counts.
+- **Documentation Sync**: Updated `README.md` (fixed "four" → "five" superpowers, expanded Platform Support Matrix, refreshed screenshots), `SECURITY.md` (Secret Data Lifecycle & Copy Map), and `docs/architecture.md`.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

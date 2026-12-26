@@ -1,6 +1,6 @@
 {
   "name": "clipchord",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Dynamic Island hardware switchboard clipboard engine for developers",
   "type": "module",
@@ -9,14 +9,24 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "biome check src",
+    "format": "biome format --write src",
+    "format:check": "biome format src",
+    "check": "npm run lint && npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {
+    "@fontsource/jetbrains-mono": "^6.0.0",
+    "@fontsource/space-grotesk": "^6.0.0",
     "@tauri-apps/api": "^2.13.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@tauri-apps/cli": "^2.13.1",
+    "happy-dom": "^21.0.4",
     "typescript": "^5.9.3",
-    "vite": "^6.4.6"
+    "vite": "^6.4.6",
+    "vitest": "^4.1.12"
   }
 }

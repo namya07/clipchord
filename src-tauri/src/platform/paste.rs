@@ -150,8 +150,7 @@ fn inject_x11_ctrl_v() -> Result<(), String> {
         conn.xtest_fake_input(event_type, keycode, x11rb::CURRENT_TIME, root, 0, 0, 0)
             .map_err(|e| format!("XTest fake_input failed: {e}"))?;
     }
-    conn.flush()
-        .map_err(|e| format!("X11 flush failed: {e}"))?;
+    conn.flush().map_err(|e| format!("X11 flush failed: {e}"))?;
     Ok(())
 }
 
